@@ -3,8 +3,9 @@
 
     <!-- Location: show current / last known location of the owner's phone -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <!-- Phase 3 map: download OpenStreetMap / Esri tile images only.
-         No remote code, no WebView. Tile servers see approximate map area. -->
+    <!-- Phase 3 map: download OpenStreetMap / Esri / CARTO tile images
+         only. No remote code, no WebView. Tile servers see approximate
+         map area. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -46,13 +47,42 @@
 
         <!-- Phase 4 Fake Power Off decoy screen (owner-triggered /
              home-screen shortcut). Exported so the launcher shortcut
-             can open it. No accessibility service is used. -->
+             can open it. -->
         <activity
             android:name=".FakePowerOffActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
+
+        <!-- Accessibility Shield PIN gate (shutdown / uninstall /
+             settings). Not exported; only the shield service opens it. -->
+        <activity
+            android:name=".ShieldPinActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
+
+        <!-- Optional Accessibility Shield (OFF until the owner enables
+             it in Android Settings). Watches only for power-menu,
+             Zovara uninstall/app-info/Device Admin, and optionally
+             Settings windows, then shows the PIN gate. It does not
+             read messages/content; see service javadoc + privacy. -->
+        <service
+            android:name=".ZovaraAccessibilityService"
+            android:description="@string/accessibility_shield_description"
+            android:exported="true"
+            android:label="@string/accessibility_shield_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
 
         <service
             android:name=".LiveTrackingService"

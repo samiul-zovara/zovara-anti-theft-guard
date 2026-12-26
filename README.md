@@ -11,7 +11,7 @@ Z means **zero chance for thieves**.
 [![Platform](https://img.shields.io/badge/platform-Android-22C55E)](#)
 [![Min SDK](https://img.shields.io/badge/min%20SDK-26%20(Android%208)-0A1628)](#)
 [![Target SDK](https://img.shields.io/badge/target%20SDK-36%20(Android%2016)-0A1628)](#)
-[![Status](https://img.shields.io/badge/status-Phase%204%20guards-F59E0B)](#roadmap)
+[![Status](https://img.shields.io/badge/status-Phase%205%20shield%20%2B%20map-F59E0B)](#roadmap)
 [![License](https://img.shields.io/badge/license-TBD-lightgrey)](#license)
 
 </div>
@@ -22,7 +22,7 @@ Z means **zero chance for thieves**.
 
 Zovara is an Android anti-theft app that helps you protect your phone **before** it is stolen and react fast **after** it is taken. It combines a loud alarm, motion and charger guards, wrong-PIN intruder selfies, SIM-change detection, location saving, Device Admin locking, a Lost Mode screen, and a Factory Reset Protection (FRP) checklist in one simple, large-button interface.
 
-> **Current status:** Phase 1 on-device protection is real and installable. **Phase 2 foundation is now in the app**: pairing (Device ID + pairing code), opt-in live tracking with a foreground service, and a remote-command panel (Locate / Alarm / Lock / Lost Mode) with command history. Cloud delivery needs Firebase setup (below) — until then the Remote tab honestly runs in **local test mode**. **Phase 3 adds a Track tab** with a real map (OpenStreetMap street tiles / Esri satellite tiles), device + battery card, SIM-alert card, and Track Live / Refresh / Open Maps buttons. The map shows **this phone** until Firebase is set up; paired-phone live position appears after cloud go-live. **Phase 4 adds** Low Battery Guard (10% last-location save), a GPS satellite check, a Fake Power Off decoy screen, PIN-gated sensitive settings, and a typed trigger-history tab. Zovara does not pretend cloud sync works before it does.
+> **Current status:** Phase 1 on-device protection is real and installable. **Phase 2 foundation is now in the app**: pairing (Device ID + pairing code), opt-in live tracking with a foreground service, and a remote-command panel (Locate / Alarm / Lock / Lost Mode) with command history. Cloud delivery needs Firebase setup (below) — until then the Remote tab honestly runs in **local test mode**. **Phase 3 adds a Track tab** with a real map (OpenStreetMap street tiles / Esri satellite tiles), device + battery card, SIM-alert card, and Track Live / Refresh / Open Maps buttons. The map shows **this phone** until Firebase is set up; paired-phone live position appears after cloud go-live. **Phase 4 adds** Low Battery Guard (10% last-location save), a GPS satellite check, a Fake Power Off decoy screen, PIN-gated sensitive settings, and a typed trigger-history tab. **v1.5 adds the optional Accessibility Shield** (PIN before shutdown, Zovara uninstall/Device Admin off, and optionally Settings — off until the owner enables it in Android Settings) **and a map upgrade** (location trail, accuracy circle, speed/compass, address line, dark map style, home point + geofence alert). Zovara does not pretend cloud sync works before it does.
 
 ## Features
 
@@ -70,10 +70,20 @@ Zovara is an Android anti-theft app that helps you protect your phone **before**
 | --- | --- |
 | 🔋 Low Battery Guard | Optional (on by default): at **10% battery while not charging**, Zovara saves the last known location, logs a `[LOW BATTERY]` event, posts a notification, and shows an alert card on the Track tab — once per discharge cycle. Uses `BATTERY_LOW`/`BATTERY_OKAY`/power-connected broadcasts plus dynamic battery checks in-app and during live tracking (Android does not allow `BATTERY_CHANGED` in the manifest). |
 | 🛰️ GPS satellite check | Track tab → *Refresh satellites*: satellites in view / used in fix, per-satellite constellation + signal bars (dB-Hz) via `GnssStatus`, GPS on/off, accuracy and last-fix time. Works offline; needs location permission. |
-| 🎭 Fake Power Off | Optional decoy: a "Shutting down…" screen fades to pure black and looks powered off while Zovara silently saves location and logs `[FAKE POWER OFF]`. Owner exits with double-tap/long-press + PIN. Trigger from Protection tab or long-press the Zovara app icon → *Fake Power Off* shortcut. **Honest limit:** a normal app cannot intercept the real hardware power menu or block a real shutdown — that needs an Accessibility Service (Google Play restricts it heavily; Zovara deliberately does **not** use one) or Device Owner mode. |
+| 🎭 Fake Power Off | Optional decoy: a "Shutting down…" screen fades to pure black and looks powered off while Zovara silently saves location and logs `[FAKE POWER OFF]`. Owner exits with double-tap/long-press + PIN. Trigger from Protection tab or long-press the Zovara app icon → *Fake Power Off* shortcut. For a PIN on the **real** power menu, use the Accessibility Shield (v1.5, below). |
 | 🔐 PIN-gated settings | Turning any guard OFF, changing the PIN, unpairing a phone, stopping live tracking, and clearing history all require the Zovara PIN. Wrong PIN is logged and can trigger the intruder selfie. |
 | 📜 Trigger history | New **History** tab: unified typed security events (`[USB]`, `[SIM]`, `[LOW BATTERY]`, `[FAKE POWER OFF]`, `[WRONG PIN]`, `[SETTINGS]`, alarms, locks) with time and details. Clearing needs the PIN. |
-| 🔒 App lock list | Choose apps to protect (incl. Settings). **Honest limit:** locking *other* apps needs Usage Access or Accessibility on Android; Zovara will not use Accessibility. Choices are saved, Usage Access status/settings link is shown, enforcement is planned opt-in and OFF by default. Zovara's own settings are PIN-protected today. |
+| 🔒 App lock list | Choose apps to protect. Settings itself can be PIN-locked via the Accessibility Shield (Settings Lock). Locking other apps still needs Usage Access enforcement (planned, opt-in, OFF by default); choices are saved and Usage Access status is shown. Zovara's own settings are PIN-protected today. |
+
+### Accessibility Shield + map upgrade (in this build, v1.5)
+
+| Feature | What it does |
+| --- | --- |
+| 🛡️ Accessibility Shield (optional, OFF by default) | Owner enables **Zovara Shield** in Android Settings → Accessibility. It only watches for: the **power menu** (Shutdown Guard), **Zovara uninstall / app-info / Device Admin** screens (Uninstall Guard), and optionally the **Settings app** (Settings Lock, separate toggle). When one appears, a full-screen Zovara PIN gate opens; wrong PIN alarms, logs `[SHIELD]`/`[WRONG PIN]`, and can take an intruder selfie. Correct PIN always exits and gives a 90-second grace window; Cancel goes Home and blocks the action. With no PIN set, the shield does nothing. |
+| 🔐 Uninstall protection | Device Admin active = Android refuses uninstall until Device Admin is deactivated; the shield PIN-gates that deactivation screen, and `onDisableRequested` shows a warning. Owner removal path: Zovara PIN → deactivate Device Admin → uninstall. |
+| 🧭 Map upgrade | Track tab: **location trail** polyline (live-tracking + manual fixes, show/hide toggle, PIN-gated clear, stored on-device, max 500 points), **GPS accuracy circle**, **speed + heading** and a live **compass** indicator with heading arrow, **current address** via Android Geocoder (coordinates fallback offline), **Street / Satellite / Dark** (CARTO) map styles, and **home point + distance-from-home + geofence** (100 m / 500 m / 1 km; `[GEOFENCE]` log + notification when the phone leaves the radius). Smooth map animation kept. |
+
+> **Play policy warning:** Google Play restricts Accessibility Service use. Before any Play submission, Zovara needs an Accessibility declaration, a demo video showing the shield's core anti-theft purpose, and prominent in-app disclosure (already in the Protection tab). Play may still reject it; the shield is optional and off by default, and Samiul explicitly approved adding it after this warning.
 
 ### Planned next
 
@@ -81,7 +91,6 @@ Zovara is an Android anti-theft app that helps you protect your phone **before**
 - Background guard service (motion/charger guards without keeping the app open)
 - Real app-lock enforcement using Usage Access (opt-in, disclosed; list + status already in app)
 - Automatic alert delivery to the trusted contact (photo + location)
-- True power-menu interception (needs Device Owner; Fake Power Off decoy is in v1.3)
 - Signed Android App Bundle (AAB) and Google Play release
 
 ### Screenshots
@@ -184,9 +193,13 @@ FRP checklist (Protection tab):
 
 **Remote commands:** Remote tab → *Locate / Alarm / Lock / Lost Mode on paired phone*. Today (local test mode) commands are queued and shown in **Command history**; use *Test: run queued commands on THIS phone* to see them execute. After Firebase setup, the same buttons deliver through the cloud by push notification — **never by SMS**.
 
-**Track tab (Phase 3):** open **Track** to see this phone on the map with battery, guard status, GPS and last update. Drag to move the map, pinch or double-tap to zoom in, two-finger tap to zoom out, use **+ / −** for animated zoom, **◎ Recenter** to fly back to your phone, and **Satellite/Street** to switch map type. **Track Live** starts/stops live tracking (consent first); **Refresh location** gets a fresh GPS fix; **Open Maps** opens the position in your Maps app. If a SIM change was detected, a red alert card appears with time, GPS and a Maps link — dismiss it after checking. Until Firebase setup, this map shows **this phone only**.
+**Track tab (Phase 3):** open **Track** to see this phone on the map with battery, guard status, GPS and last update. Drag to move the map, pinch or double-tap to zoom in, two-finger tap to zoom out, use **+ / −** for animated zoom, **◎ Recenter** to fly back to your phone, and the **Street/Satellite/Dark** button to switch map style (v1.5 adds trail, accuracy circle, speed/compass, address, and home geofence — see below). **Track Live** starts/stops live tracking (consent first); **Refresh location** gets a fresh GPS fix; **Open Maps** opens the position in your Maps app. If a SIM change was detected, a red alert card appears with time, GPS and a Maps link — dismiss it after checking. Until Firebase setup, this map shows **this phone only**.
 
 **Phase 4 guards:** Protection tab → **Low Battery Guard** (on by default) saves your last location at 10% battery — check the Track tab alert card after charging. **Fake Power Off**: turn it on, then *Test Fake Power Off now* (or long-press the Zovara icon → *Fake Power Off*); the screen fades to black like a real shutdown — double-tap and enter your PIN to exit. **GPS satellite check:** Track tab → *Refresh satellites* (outdoors works best). **History tab** shows every typed security event. Turning guards off, changing PIN, unpairing, stopping live tracking, or clearing history asks for your PIN first.
+
+**Accessibility Shield (v1.5, optional):** first set your Zovara PIN. Then Protection tab → **Accessibility Shield** → read the disclosure → *Turn on Shield in Accessibility settings* → in Android Settings tap **Zovara Shield** → turn it **ON** → Allow. (Some phones: Settings → Accessibility → Installed apps → Zovara Shield.) Choose **Shutdown Guard**, **Uninstall Guard**, and optionally **Settings Lock** in the Protection tab; turning any of them off asks for your PIN. Test: long-press the power button — the PIN gate should appear; correct PIN gives you 90 seconds, Cancel goes Home. **Emergency / forgot PIN:** there is no PIN recovery. Boot into **Safe Mode** (long-press power, long-press "Power off" on screen, tap Safe Mode — steps vary by brand; third-party apps including the shield are disabled there), then clear Zovara app data or uninstall, and restart normally. Keep your PIN somewhere safe offline.
+
+**Map upgrade (v1.5):** Track tab now shows address, speed, heading and compass under the device card. The **Street/Satellite/Dark** button cycles map styles. *Show location trail* toggles the trail line; *Clear location trail* needs your PIN. **Home & geofence:** at home, tap Refresh location, then *Set home here*, pick 100 m / 500 m / 1 km, and turn on *Home geofence alert* — leaving the radius logs a `[GEOFENCE]` event and notifies you.
 
 **USB Guard:** Protection tab → turn on **USB Guard** (set your PIN first). When a USB cable/charger is connected, Zovara shows a full-screen PIN prompt; wrong PIN starts the loud alarm + intruder selfie and logs the event. Honest limit: without Device Owner mode Zovara cannot fully block MTP file transfer or USB debugging — it locks the screen, alarms, and logs.
 
@@ -222,8 +235,10 @@ Phase 2 foundation has **no live cloud yet** (Firebase setup pending). Everythin
 | Live-tracking location points | On-device today; your Firebase project after setup, only while you keep live tracking ON | Find a lost/stolen phone |
 | Remote command history | On-device today; Firestore after setup | See commands sent/received and their status |
 | Checklist/toggle choices | On-device | Remember your setup |
+| Location trail (max 500 points) + home point | On-device | Trail line on the map; distance-from-home and geofence alerts. Clear trail/home with your PIN in the Track tab |
+| Shield events (`[SHIELD]`, wrong PINs) | On-device (trigger history) | See shutdown/uninstall/settings attempts. The shield itself stores no screen content |
 
-One exception to "nothing leaves the phone": **map tiles**. When you open the Track tab, Zovara downloads map tile images from OpenStreetMap (street) or Esri (satellite) servers, which reveals the approximate map area being viewed (tile coordinates) to those servers — like any map app. No account, no tracking ID is sent. Zovara does **not** upload your location, photos, contacts, or any personal data to a Zovara/Firebase server until Firebase setup is complete **and** you turn live tracking ON with explicit consent. Live tracking always shows a visible notification and can be turned off any time. No ads or analytics trackers.
+One exception to "nothing leaves the phone": **map tiles and address lookup**. When you open the Track tab, Zovara downloads map tile images from OpenStreetMap (street), Esri (satellite), or CARTO (dark) servers, which reveals the approximate map area being viewed (tile coordinates) to those servers — like any map app. The address line uses Android's Geocoder, which may send the coordinates to the device maker's geocoding service; offline it falls back to showing coordinates. No account, no tracking ID is sent by Zovara. Zovara does **not** upload your location, photos, contacts, or any personal data to a Zovara/Firebase server until Firebase setup is complete **and** you turn live tracking ON with explicit consent. Live tracking always shows a visible notification and can be turned off any time. No ads or analytics trackers.
 
 ### Permissions and why each is needed
 
@@ -237,7 +252,8 @@ One exception to "nothing leaves the phone": **map tiles**. When you open the Tr
 | Background location (Phase 2, opt-in) | Only for live tracking you turn ON in the Remote tab, after the in-app disclosure. Choose "Allow all the time" so tracking survives reboot; otherwise tracking works while the app/service runs. |
 | Foreground service + notifications (Phase 2) | Keeps live tracking running with a permanent visible notification — tracking is never secret. |
 | Boot completed (Phase 2) | Restart live tracking after reboot only if you left it ON. |
-| Internet + network state (Phase 3) | Download OpenStreetMap / Esri map tile images for the Track tab only. No WebView and no remote code is loaded. |
+| Internet + network state (Phase 3) | Download OpenStreetMap / Esri / CARTO map tile images for the Track tab only. No WebView and no remote code is loaded. |
+| Accessibility Service (v1.5, optional, OFF by default) | Only if you enable **Zovara Shield** in Android Settings: detect power-menu, Zovara uninstall/app-info/Device Admin, and optionally Settings windows to show the PIN gate. It does not read messages/chats/passwords/content; on those system screens it only checks whether the screen mentions Zovara / Power off, on-device, storing nothing. Play declaration required before submission. |
 
 **No SMS or call-log permissions.** Google Play strictly restricts SMS/call-log access (mainly to default SMS/Phone apps), so the Play Store version of Zovara deliberately does **not** request them. Remote commands in Phase 2 will use push notifications instead of SMS.
 
@@ -248,8 +264,9 @@ One exception to "nothing leaves the phone": **map tiles**. When you open the Tr
 - ❌ Remote commands cannot reach **another phone** until Firebase setup is complete — today they run through the local test queue on the same phone.
 - ❌ USB Guard cannot fully block **MTP file transfer or USB debugging** without Device Owner mode; it locks the screen behind your PIN, alarms on wrong PIN, and logs the connection.
 - ❌ Motion/charger guards currently need Zovara **open and armed**; background guarding is Phase 2.
-- ❌ App-lock choices are saved now, but **enforcement** (blocking other apps, incl. Settings) needs Usage Access (planned, opt-in) or Accessibility — Zovara deliberately does not use an Accessibility Service because Google Play restricts it heavily and it is a common malware pattern. Zovara's own sensitive settings are PIN-gated in v1.3.
-- ❌ Fake Power Off is a decoy screen the owner triggers; it cannot intercept the real hardware power menu or stop a real shutdown/forced restart (that needs Device Owner). A thief who long-presses power can still really turn the phone off — the saved location + FRP checklist are the fallback.
+- ❌ App-lock choices for other apps are saved, but **enforcement** for those apps needs Usage Access (planned, opt-in). Settings itself can be locked with the optional Accessibility Shield (Settings Lock).
+- ❌ The Accessibility Shield's power-menu detection is **heuristic and varies by phone brand** — test it on your phone. It cannot block a **hardware force-restart** (long power + volume) or a shutdown from recovery; no normal app can. Fake Power Off remains a decoy screen. Saved location + FRP checklist are the fallback.
+- ❌ Google Play may **reject** the Accessibility Shield even with a declaration; it is optional/off by default so a Play build could ship without enabling it.
 - ❌ It cannot guarantee recovery of a stolen phone. It improves your chances and makes the phone harder to use or sell.
 
 ### Safety tips (do these today)
@@ -273,7 +290,7 @@ Phase 1 is a free MVP for testing. Pricing for later versions has not been decid
 Yes for on-device features: alarm, motion/charger guards, PIN, intruder selfie, Lost Mode, SIM detection, and checklists all work offline. Location needs GPS/signal; remote features in Phase 2 will need internet.
 
 **Can a thief just uninstall Zovara?**
-With Device Admin active, uninstalling requires deactivating Device Admin first, which slows a thief down. A factory reset still removes Zovara — see the FRP section.
+With Device Admin active, uninstalling requires deactivating Device Admin first. With the Accessibility Shield on (Uninstall Guard), that deactivation/uninstall screen also asks for your Zovara PIN, alarms on wrong PIN, and logs the attempt. A factory reset still removes Zovara — see the FRP section.
 
 **What happens after a factory reset?**
 Zovara is gone, but with the FRP checklist done the phone asks for your Google account password during setup, and you can block the IMEI via police GD + operator.
@@ -285,7 +302,7 @@ No. Zovara requests no SMS or call-log permissions, by design and for Google Pla
 In Zovara's private app storage on the phone. They are not uploaded anywhere in Phase 1.
 
 **I forgot my Zovara PIN. What now?**
-There is no PIN recovery in Phase 1 (by design — a recovery backdoor helps thieves too). Clearing the app's data in Android Settings resets Zovara, including the PIN and saved setup.
+There is no PIN recovery (by design — a recovery backdoor helps thieves too). If the Accessibility Shield/Settings Lock is on and you forgot the PIN, boot into Safe Mode (shield disabled there), clear Zovara app data or uninstall, then restart normally. Otherwise clearing app data in Android Settings resets Zovara, including the PIN and saved setup.
 
 **Why does Zovara need Device Admin?**
 Only to lock the phone immediately and notice failed unlock attempts. It does not wipe data or control other apps. You can deactivate it any time in Android Settings → Security → Device admin apps.
@@ -306,6 +323,7 @@ After Phase 2 (backend/push), privacy policy, Data Safety form, signed AAB, Play
 - [x] **Phase 3 map UI (v1.2):** Track tab with OSM/Esri map, device/battery card, SIM-alert card, Track Live / Refresh / Open Maps
 - [x] **Phase 4 guards (v1.3):** Low Battery Guard, GPS satellite check, Fake Power Off decoy, PIN-gated settings, typed trigger history
 - [x] **Map animation polish (v1.4):** smooth fractional zoom, pan inertia, pulsing/gliding marker, tile fade-in with scaled fallback tiles, Recenter fly-to
+- [x] **Accessibility Shield + map upgrade (v1.5):** optional shutdown/uninstall/settings PIN gate, uninstall protection, location trail, accuracy circle, speed/compass, address line, dark map style, home geofence
 - [ ] **Phase 2 cloud go-live:** Samiul's Firebase project + google-services.json, Auth, Firestore sync, FCM push delivery, security rules, trusted-contact alerts, background guard service, app-lock enforcement
 - [ ] **Phase 3 — Play Store readiness:**
   - [ ] Privacy policy page (public URL)
@@ -339,7 +357,9 @@ Package name: `com.zovara.antitheft` · Min SDK 26 · Target SDK 36 · UI langua
 zovara-android/
 ├── app/src/main/java/com/zovara/antitheft/
 │   ├── MainActivity.java        # All screens: Home, Track, Protection, Remote, History, Thief Test, Contacts, Play Store
-│   ├── TileMapView.java         # Phase 3 native map (OSM/Esri tiles, marker, zoom, satellite)
+│   ├── TileMapView.java         # Native map (OSM/Esri/CARTO-dark tiles, trail, accuracy, heading, home)
+│   ├── ZovaraAccessibilityService.java # Optional shield: power/uninstall/settings detection
+│   ├── ShieldPinActivity.java   # Full-screen PIN gate shown by the shield
 │   ├── ZovaraBackend.java       # Phase 2 backend contract (pairing, commands, location)
 │   ├── LocalBackend.java        # On-device pairing + command queue (test mode)
 │   ├── FirebaseBackend.java     # Firestore/FCM structure; live after Firebase setup
@@ -350,7 +370,7 @@ zovara-android/
 │   ├── FakePowerOffActivity.java # Phase 4: decoy shutdown screen (PIN exit)
 │   ├── BootReceiver.java        # Restart live tracking after reboot if left ON
 │   ├── ZovaraAdminReceiver.java # Device Admin: lock + failed-unlock counting
-│   └── Store.java               # Local storage, PIN hashing, activity log
+│   └── Store.java               # Local storage, PIN hashing, log, trail, geofence
 ├── app/src/main/AndroidManifest.xml
 ├── assets/logo.png              # Zovara logo (green shield + phone + padlock on dark navy)
 ├── docs/screenshots/            # Store screenshots (coming soon)

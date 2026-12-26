@@ -88,6 +88,9 @@ public class LiveTrackingService extends Service implements LocationListener {
 
     @Override public void onLocationChanged(Location location) {
         backend.publishLocation(this, location);
+        // Phase 4: Low Battery Guard also checks during live tracking,
+        // so the 10% last-location save happens even with the app closed.
+        LowBatteryReceiver.checkNow(this);
     }
 
     @Override public void onProviderEnabled(String provider) {}

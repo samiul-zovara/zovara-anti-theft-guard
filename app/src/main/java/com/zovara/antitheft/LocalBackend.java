@@ -140,6 +140,9 @@ public final class LocalBackend implements ZovaraBackend {
         Store.prefs(ctx).edit()
                 .putString("p2_live_location", text)
                 .putString("last_location", text)
+                .putString("last_lat", String.valueOf(location.getLatitude()))
+                .putString("last_lng", String.valueOf(location.getLongitude()))
+                .putLong("last_loc_time", location.getTime())
                 .apply();
     }
 

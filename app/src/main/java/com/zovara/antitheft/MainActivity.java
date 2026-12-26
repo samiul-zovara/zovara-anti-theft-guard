@@ -21,11 +21,16 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationListener;
+import android.location.GnssStatus;
 import android.location.LocationManager;
 import android.media.AudioManager;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
+import android.provider.Settings;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -61,7 +66,10 @@ import java.util.UUID;
  * Zovara: Anti-Theft Guard — Phase 1 local protection + Phase 2
  * foundation (pairing, opt-in live tracking, remote command queue).
  * Cloud sync goes live only after Firebase setup; until then the Remote
- * tab honestly runs in local test mode. No SMS/call-log permissions.
+ * tab honestly runs in local test mode. Phase 4 adds Low Battery
+ * Guard, GPS satellite check, Fake Power Off decoy, PIN-gated
+ * settings, and a typed trigger history. No SMS/call-log
+ * permissions, and deliberately no Accessibility Service (Play risk).
  */
 public class MainActivity extends Activity {
 
@@ -86,6 +94,8 @@ public class MainActivity extends Activity {
     private boolean chargerArmed = false;
     private int wrongPinCount = 0;
     private final ZovaraBackend backend = new FirebaseBackend();
+    private BroadcastReceiver batteryReceiver;
+    private boolean switchGateBusy = false;
 
     private SharedPreferences prefs() { return Store.prefs(this); }
 
@@ -93,8 +103,13 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildShell();
-        showTab("Home");
+        String openTab = getIntent() == null ? null
+                : getIntent().getStringExtra("open_tab");
+        showTab(openTab == null ? "Home" : openTab);
         checkSimOnStart();
+        LowBatteryReceiver.checkNow(this);
+        registerBatteryReceiver();
+        installFakePowerOffShortcut();
         if (getIntent() != null && getIntent().getBooleanExtra("usb_guard_prompt", false)) {
             showUsbGuardScreen();
         }
@@ -104,6 +119,10 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.getStringExtra("open_tab") != null) {
+            buildShell();
+            showTab(intent.getStringExtra("open_tab"));
+        }
         if (intent != null && intent.getBooleanExtra("usb_guard_prompt", false)) {
             showUsbGuardScreen();
         }
@@ -114,6 +133,11 @@ public class MainActivity extends Activity {
         stopAlarm();
         disarmMotion();
         disarmCharger();
+        stopSatelliteCheck();
+        if (batteryReceiver != null) {
+            try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
+            batteryReceiver = null;
+        }
         super.onDestroy();
     }
 
@@ -149,7 +173,7 @@ public class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(dp(12), dp(6), dp(12), dp(6));
-        String[] names = {"Home", "Track", "Protection", "Remote", "Thief Test", "Contacts", "Play Store"};
+        String[] names = {"Home", "Track", "Protection", "Remote", "History", "Thief Test", "Contacts", "Play Store"};
         for (String name : names) {
             Button b = new Button(this);
             b.setText(name);
@@ -186,12 +210,14 @@ public class MainActivity extends Activity {
     }
 
     private void showTab(String tab) {
+        if (!"Track".equals(tab)) stopSatelliteCheck();
         currentTab = tab;
         content.removeAllViews();
         switch (tab) {
             case "Track": trackTab(); break;
             case "Protection": protectionTab(); break;
             case "Remote": remoteTab(); break;
+            case "History": historyTab(); break;
             case "Thief Test": thiefTestTab(); break;
             case "Contacts": contactsTab(); break;
             case "Play Store": playStoreTab(); break;
@@ -281,6 +307,19 @@ public class MainActivity extends Activity {
         Switch sw = new Switch(this);
         sw.setChecked(prefs().getBoolean(key, def));
         sw.setOnCheckedChangeListener((v, checked) -> {
+            if (switchGateBusy) return;
+            // Phase 4 self-protection: turning a guard OFF needs the PIN.
+            if (!checked && key.startsWith("feat_") && prefs().contains("pin_hash")) {
+                switchGateBusy = true;
+                sw.setChecked(true);
+                switchGateBusy = false;
+                requirePin("turn off " + label, () -> {
+                    prefs().edit().putBoolean(key, false).apply();
+                    Store.logEvent(this, "SETTINGS", label + " turned OFF (PIN confirmed)");
+                    buildShellRefresh();
+                });
+                return;
+            }
             prefs().edit().putBoolean(key, checked).apply();
             Store.logEvent(this, label + (checked ? " turned ON" : " turned OFF"));
         });
@@ -361,10 +400,9 @@ public class MainActivity extends Activity {
         String log = prefs().getString("events", "");
         events.addView(text(log.isEmpty() ? "No activity yet. Turn on protection features to see events here."
                 : log, 13, MUTED, false));
-        bigButton(events, "Clear activity log", CARD, v -> {
-            prefs().edit().remove("events").apply();
-            buildShellRefresh();
-        });
+        bigButton(events, "View trigger history", GREEN_DARK,
+                v -> { buildShell(); showTab("History"); });
+        bigButton(events, "Clear activity log", CARD, v -> clearHistory());
     }
 
     // ---------- Protection tab ----------
@@ -376,7 +414,13 @@ public class MainActivity extends Activity {
                 ? "PIN is set. It protects Lost Mode exit and app settings."
                 : "Set a 4-6 digit PIN. It protects Lost Mode exit and app settings.", 14, MUTED, false));
         bigButton(pin, prefs().contains("pin_hash") ? "Change PIN" : "Set PIN", GREEN_DARK,
-                v -> setPinDialog());
+                v -> {
+                    if (prefs().contains("pin_hash")) {
+                        requirePin("change the Zovara PIN", this::setPinDialog);
+                    } else {
+                        setPinDialog();
+                    }
+                });
 
         LinearLayout guards = card();
         guards.addView(text("Guards", 18, WHITE, true));
@@ -398,8 +442,26 @@ public class MainActivity extends Activity {
                         + "file transfer (MTP) or USB debugging without Device Owner — "
                         + "USB Guard locks the screen, alarms on wrong PIN, and logs.",
                 "feat_usb_guard", false);
-        switchRow(guards, "Fake shutdown (Phase 2)",
-                "Needs advanced device-owner setup; saved as your preference", "feat_fake_shutdown", false);
+        switchRow(guards, "Low Battery Guard",
+                "At 10% battery (not charging) Zovara saves the last location, "
+                        + "posts a notification, and shows an alert card on the Track tab. "
+                        + "Once per discharge cycle.",
+                "feat_low_battery", true);
+        switchRow(guards, "Fake Power Off",
+                "Decoy shutdown screen that fades to black and silently saves location. "
+                        + "Exit: double-tap, then enter your PIN. Honest limit: Zovara cannot "
+                        + "intercept the real hardware power menu without an Accessibility "
+                        + "Service or Device Owner — Zovara deliberately uses neither "
+                        + "(Play policy risk). Trigger it here or from the home-screen "
+                        + "app shortcut (long-press the Zovara icon).",
+                "feat_fake_poweroff", false);
+        bigButton(guards, "Test Fake Power Off now", CARD, v -> {
+            if (!prefs().getBoolean("feat_fake_poweroff", false)) {
+                toast("Turn on Fake Power Off first, then test it.");
+                return;
+            }
+            startActivity(new Intent(this, FakePowerOffActivity.class));
+        });
 
         LinearLayout admin = card();
         admin.addView(text("Device Admin", 18, WHITE, true));
@@ -432,13 +494,29 @@ public class MainActivity extends Activity {
 
         LinearLayout appLock = card();
         appLock.addView(text("App lock list", 18, WHITE, true));
-        appLock.addView(text("Choose apps to protect. Real enforcement (usage-access) is Phase 2; "
-                + "your choices are saved now.", 13, MUTED, false));
+        appLock.addView(text("Zovara's own sensitive settings are PIN-protected now: "
+                + "turning guards off, changing the PIN, unpairing, stopping live "
+                + "tracking, and clearing history all ask for your PIN.\n\n"
+                + "Locking OTHER apps (including Settings) honestly needs Usage "
+                + "Access or an Accessibility Service on Android. Zovara will not "
+                + "use Accessibility (Google Play restricts it heavily). Your app "
+                + "choices below are saved; Usage-Access enforcement is planned "
+                + "with a clear disclosure and is OFF by default.", 13, MUTED, false));
         switchRow(appLock, "bKash", null, "lock_bkash", false);
         switchRow(appLock, "WhatsApp", null, "lock_whatsapp", false);
         switchRow(appLock, "Gallery", null, "lock_gallery", false);
         switchRow(appLock, "Banking apps", null, "lock_bank", false);
         switchRow(appLock, "Messenger", null, "lock_messenger", false);
+        switchRow(appLock, "Settings app", null, "lock_settings", false);
+        appLock.addView(text("Usage Access: " + (hasUsageAccess() ? "granted" : "not granted")
+                + " (only needed for future other-app lock enforcement)", 13, MUTED, false));
+        bigButton(appLock, "Open Usage Access settings", CARD, v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+            } catch (Exception e) {
+                toast("Usage Access settings not available on this phone");
+            }
+        });
 
         LinearLayout frp = card();
         frp.addView(text("Factory Reset Protection checklist", 18, WHITE, true));
@@ -769,7 +847,7 @@ public class MainActivity extends Activity {
         if (saved.isEmpty()) return;
         String now = simFingerprint();
         if (!now.isEmpty() && !now.equals(saved)) {
-            Store.logEvent(this, "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
+            Store.logEvent(this, "SIM", "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
             recordSimAlert(saved, now);
         }
     }
@@ -790,7 +868,7 @@ public class MainActivity extends Activity {
         } else if (now.equals(saved)) {
             infoDialog("SIM OK", "SIM is unchanged:\n" + now);
         } else {
-            Store.logEvent(this, "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
+            Store.logEvent(this, "SIM", "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
             recordSimAlert(saved, now);
             infoDialog("SIM CHANGED!", "Saved SIM: " + saved + "\nCurrent SIM: " + now
                     + "\n\nIf you did not change the SIM, treat this as a theft warning.");
@@ -892,7 +970,7 @@ public class MainActivity extends Activity {
                         Store.logEvent(this, "Correct PIN entered");
                     } else {
                         wrongPinCount++;
-                        Store.logEvent(this, "Wrong PIN entered (#" + wrongPinCount + ")");
+                        Store.logEvent(this, "WRONG PIN", "Wrong PIN entered (#" + wrongPinCount + ")");
                         toast("Wrong PIN!");
                         if (prefs().getBoolean("feat_selfie", true)) {
                             captureIntruderSelfie();
@@ -1088,6 +1166,39 @@ public class MainActivity extends Activity {
             });
         }
 
+        // Low Battery Guard alert card (Phase 4)
+        long lbTime = prefs().getLong("low_battery_alert_time", 0);
+        if (lbTime > 0 && !prefs().getBoolean("low_battery_alert_dismissed", false)) {
+            LinearLayout lb = new LinearLayout(this);
+            lb.setOrientation(LinearLayout.VERTICAL);
+            lb.setBackground(rounded(0xFF78350F, 18));
+            lb.setPadding(dp(16), dp(14), dp(16), dp(14));
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp2.setMargins(0, dp(6), 0, dp(6));
+            lb.setLayoutParams(lp2);
+            content.addView(lb);
+            String lbWhen = new SimpleDateFormat("dd MMM, HH:mm:ss", Locale.ENGLISH)
+                    .format(new Date(lbTime));
+            lb.addView(text("Low battery — last location saved", 17, WHITE, true));
+            lb.addView(text(lbWhen + "  •  Battery was "
+                    + prefs().getInt("low_battery_alert_pct", 10) + "%", 14, WHITE, false));
+            String bla = prefs().getString("low_battery_lat", "");
+            String blo = prefs().getString("low_battery_lng", "");
+            if (!bla.isEmpty() && !blo.isEmpty()) {
+                lb.addView(text("GPS saved: " + bla + ", " + blo, 13, WHITE, false));
+                bigButton(lb, "Open saved location in Maps", CARD, v -> {
+                    Uri uri = Uri.parse("geo:" + bla + "," + blo + "?q=" + bla + "," + blo
+                            + "(Low battery location)");
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                });
+            }
+            bigButton(lb, "Dismiss alert", CARD, v -> {
+                prefs().edit().putBoolean("low_battery_alert_dismissed", true).apply();
+                buildShellRefresh();
+            });
+        }
+
         // Map card
         LinearLayout mapCard = card();
         mapCard.addView(text("Map — this phone", 18, WHITE, true));
@@ -1134,10 +1245,13 @@ public class MainActivity extends Activity {
         bigButton(actions, liveOn ? "Track Live: ON (tap to stop)" : "Track Live",
                 liveOn ? RED : GREEN_DARK, v -> {
                     if (liveOn) {
-                        prefs().edit().putBoolean("p2_live_tracking", false).apply();
-                        LiveTrackingService.stop(this);
-                        Store.logEvent(this, "Live tracking turned OFF from Track tab");
-                        buildShellRefresh();
+                        requirePin("stop live tracking", () -> {
+                            prefs().edit().putBoolean("p2_live_tracking", false).apply();
+                            LiveTrackingService.stop(this);
+                            Store.logEvent(this, "SETTINGS",
+                                    "Live tracking turned OFF from Track tab (PIN confirmed)");
+                            buildShellRefresh();
+                        });
                     } else {
                         liveTrackingConsentDialog();
                     }
@@ -1156,6 +1270,15 @@ public class MainActivity extends Activity {
                     + "(My phone)");
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         });
+
+        // GPS satellite check (Phase 4)
+        LinearLayout satCard = card();
+        satCard.addView(text("GPS satellite check", 18, WHITE, true));
+        satCard.addView(text("See how many satellites this phone can hear. "
+                + "Works offline — useful to test GPS before you need it.", 13, MUTED, false));
+        satelliteView = text("Tap Refresh satellites to start listening.", 14, WHITE, false);
+        satCard.addView(satelliteView);
+        bigButton(satCard, "Refresh satellites", GREEN_DARK, v -> startSatelliteCheck());
 
         refreshTrackMapFromPrefs();
         trackHandler.removeCallbacks(trackRefresh);
@@ -1205,6 +1328,16 @@ public class MainActivity extends Activity {
             toast("Paired phone saved: " + id.toUpperCase(Locale.US));
             buildShellRefresh();
         });
+        if (!backend.pairedDeviceId(this).isEmpty()) {
+            bigButton(pair, "Unpair phone (PIN required)", RED, v ->
+                    requirePin("unpair the paired phone", () -> {
+                        prefs().edit().remove("p2_paired_device")
+                                .remove("p2_paired_code").apply();
+                        Store.logEvent(this, "SETTINGS", "Paired phone removed (PIN confirmed)");
+                        toast("Phone unpaired");
+                        buildShellRefresh();
+                    }));
+        }
 
         LinearLayout live = card();
         live.addView(text("Live tracking (this phone)", 18, WHITE, true));
@@ -1219,10 +1352,13 @@ public class MainActivity extends Activity {
         bigButton(live, liveOn ? "Turn OFF live tracking" : "Turn ON live tracking",
                 liveOn ? RED : GREEN_DARK, v -> {
                     if (liveOn) {
-                        prefs().edit().putBoolean("p2_live_tracking", false).apply();
-                        LiveTrackingService.stop(this);
-                        Store.logEvent(this, "Live tracking turned OFF by owner");
-                        buildShellRefresh();
+                        requirePin("stop live tracking", () -> {
+                            prefs().edit().putBoolean("p2_live_tracking", false).apply();
+                            LiveTrackingService.stop(this);
+                            Store.logEvent(this, "SETTINGS",
+                                    "Live tracking turned OFF by owner (PIN confirmed)");
+                            buildShellRefresh();
+                        });
                     } else {
                         liveTrackingConsentDialog();
                     }
@@ -1424,7 +1560,7 @@ public class MainActivity extends Activity {
                 showTab("Home");
             } else {
                 wrongPinCount++;
-                Store.logEvent(this, "Wrong PIN on USB Guard screen (#" + wrongPinCount + ")");
+                Store.logEvent(this, "WRONG PIN", "Wrong PIN on USB Guard screen (#" + wrongPinCount + ")");
                 toast("Wrong PIN!");
                 startAlarm("Wrong PIN on USB Guard screen");
                 if (prefs().getBoolean("feat_selfie", true)) captureIntruderSelfie();
@@ -1509,12 +1645,243 @@ public class MainActivity extends Activity {
                         buildShellRefresh();
                     } else {
                         wrongPinCount++;
-                        Store.logEvent(this, "Wrong PIN on Lost Mode screen (#" + wrongPinCount + ")");
+                        Store.logEvent(this, "WRONG PIN", "Wrong PIN on Lost Mode screen (#" + wrongPinCount + ")");
                         toast("Wrong PIN!");
                         if (prefs().getBoolean("feat_selfie", true)) captureIntruderSelfie();
                     }
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // ---------- Phase 4: PIN gates, history, battery, satellites ----------
+
+    /** Ask for the Zovara PIN before a sensitive settings change. */
+    private void requirePin(String actionLabel, Runnable onSuccess) {
+        if (!prefs().contains("pin_hash")) {
+            infoDialog("Set a PIN first",
+                    "Set your Zovara PIN in the Protection tab first. "
+                            + "Then Zovara can protect settings changes with it.");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        box.addView(text("Enter your Zovara PIN to " + actionLabel + ".",
+                14, MUTED, false));
+        EditText pin = input(box, "PIN", "", true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("PIN required")
+                .setView(box)
+                .setPositiveButton("Confirm", (d, w) -> {
+                    if (checkPin(pin.getText().toString().trim())) {
+                        wrongPinCount = 0;
+                        onSuccess.run();
+                    } else {
+                        wrongPinCount++;
+                        Store.logEvent(this, "WRONG PIN",
+                                "Wrong PIN while trying to " + actionLabel
+                                        + " (#" + wrongPinCount + ")");
+                        toast("Wrong PIN! Change not made.");
+                        if (prefs().getBoolean("feat_selfie", true)) {
+                            captureIntruderSelfie();
+                        }
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void clearHistory() {
+        Runnable clear = () -> {
+            prefs().edit().remove("events").apply();
+            Store.logEvent(this, "SETTINGS", "Trigger history cleared (PIN confirmed)");
+            buildShellRefresh();
+        };
+        if (prefs().contains("pin_hash")) {
+            requirePin("clear the trigger history", clear);
+        } else {
+            clear.run();
+        }
+    }
+
+    /** Unified typed security-event history (Phase 4). */
+    private void historyTab() {
+        LinearLayout intro = card();
+        intro.addView(text("Trigger history", 20, WHITE, true));
+        intro.addView(text("Every security event Zovara noticed: USB connections, "
+                + "SIM changes, low battery, Fake Power Off, wrong PINs, alarms, "
+                + "locks and settings changes. Stored only on this phone.",
+                13, MUTED, false));
+        LinearLayout list = card();
+        String log = prefs().getString("events", "");
+        list.addView(text(log.isEmpty()
+                ? "No events yet. Use the Thief Test tab or turn on guards to see events here."
+                : log, 13, WHITE, false));
+        bigButton(list, "Clear history (PIN required)", RED, v -> clearHistory());
+    }
+
+    private boolean hasUsageAccess() {
+        try {
+            android.app.AppOpsManager ops = (android.app.AppOpsManager)
+                    getSystemService(Context.APP_OPS_SERVICE);
+            if (ops == null) return false;
+            int mode = ops.checkOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), getPackageName());
+            return mode == android.app.AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** BATTERY_CHANGED can only be registered dynamically (not in manifest). */
+    private void registerBatteryReceiver() {
+        if (batteryReceiver != null) return;
+        batteryReceiver = new LowBatteryReceiver();
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+        filter.addAction(Intent.ACTION_BATTERY_LOW);
+        filter.addAction(Intent.ACTION_BATTERY_OKAY);
+        filter.addAction(Intent.ACTION_POWER_CONNECTED);
+        try {
+            registerReceiver(batteryReceiver, filter);
+        } catch (Exception ignored) {}
+    }
+
+    /** Long-press app-icon shortcut to the Fake Power Off decoy. */
+    private void installFakePowerOffShortcut() {
+        try {
+            ShortcutManager sm = getSystemService(ShortcutManager.class);
+            if (sm == null) return;
+            Intent intent = new Intent(this, FakePowerOffActivity.class);
+            intent.setAction(Intent.ACTION_VIEW);
+            ShortcutInfo shortcut = new ShortcutInfo.Builder(this, "fake_power_off")
+                    .setShortLabel("Fake Power Off")
+                    .setLongLabel("Fake Power Off (Zovara decoy)")
+                    .setIcon(Icon.createWithResource(this, R.drawable.ic_launcher))
+                    .setIntent(intent)
+                    .build();
+            sm.setDynamicShortcuts(java.util.Collections.singletonList(shortcut));
+        } catch (Exception ignored) {}
+    }
+
+    // ---------- GPS satellite check ----------
+
+    private TextView satelliteView;
+    private GnssStatus.Callback gnssCallback;
+    private LocationListener satelliteListener;
+
+    private void startSatelliteCheck() {
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, 301);
+            toast("Allow location permission, then tap Refresh satellites again.");
+            return;
+        }
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) { toast("Location service not available"); return; }
+        boolean gpsOn = lm.isProviderEnabled(LocationManager.GPS_PROVIDER);
+        if (satelliteView != null) {
+            satelliteView.setText("GPS: " + (gpsOn ? "ON" : "OFF — turn on Location/GPS")
+                    + "\nListening for satellites… go near a window or outdoors.");
+        }
+        stopSatelliteCheck();
+        gnssCallback = new GnssStatus.Callback() {
+            @Override public void onSatelliteStatusChanged(GnssStatus status) {
+                if (satelliteView == null || !"Track".equals(currentTab)) return;
+                int total = status.getSatelliteCount();
+                int used = 0;
+                java.util.List<String> rows = new java.util.ArrayList<>();
+                for (int i = 0; i < total; i++) {
+                    float cn0 = status.getCn0DbHz(i);
+                    boolean inFix = status.usedInFix(i);
+                    if (inFix) used++;
+                    rows.add(String.format(Locale.US, "%s #%d  %s %.0f dB-Hz%s",
+                            constellationName(status.getConstellationType(i)),
+                            status.getSvid(i), signalBar(cn0), cn0,
+                            inFix ? "  • used" : ""));
+                }
+                rows.sort((a, b) -> b.compareTo(a));
+                StringBuilder sb = new StringBuilder();
+                sb.append("GPS: ").append(gpsOn ? "ON" : "OFF")
+                        .append("\nSatellites in view: ").append(total)
+                        .append("  •  Used in fix: ").append(used);
+                double[] ll = savedLatLng();
+                long when = prefs().getLong("last_loc_time", 0);
+                if (ll != null && when > 0) {
+                    sb.append("\nLast fix: ")
+                            .append(new SimpleDateFormat("dd MMM, HH:mm:ss",
+                                    Locale.ENGLISH).format(new Date(when)));
+                }
+                int shown = 0;
+                for (String row : rows) {
+                    if (shown++ >= 14) { sb.append("\n…"); break; }
+                    sb.append("\n").append(row);
+                }
+                if (total == 0) {
+                    sb.append("\nNo satellites yet. Outdoors works best.");
+                }
+                satelliteView.setText(sb.toString());
+            }
+        };
+        try {
+            lm.registerGnssStatusCallback(gnssCallback, null);
+            satelliteListener = new LocationListener() {
+                @Override public void onLocationChanged(Location location) {
+                    if (satelliteView != null && "Track".equals(currentTab)) {
+                        String extra = String.format(Locale.US,
+                                "\nAccuracy: ±%.0f m", location.getAccuracy());
+                        String cur = satelliteView.getText().toString();
+                        if (!cur.contains("Accuracy:")) {
+                            satelliteView.setText(cur + extra);
+                        }
+                    }
+                }
+                @Override public void onProviderEnabled(String provider) {}
+                @Override public void onProviderDisabled(String provider) {}
+                @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+            };
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f,
+                    satelliteListener);
+        } catch (Exception e) {
+            toast("Satellite check failed: " + e.getMessage());
+        }
+    }
+
+    private void stopSatelliteCheck() {
+        try {
+            LocationManager lm = (LocationManager)
+                    getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                if (gnssCallback != null) lm.unregisterGnssStatusCallback(gnssCallback);
+                if (satelliteListener != null) lm.removeUpdates(satelliteListener);
+            }
+        } catch (Exception ignored) {}
+        gnssCallback = null;
+        satelliteListener = null;
+    }
+
+    private String constellationName(int type) {
+        switch (type) {
+            case GnssStatus.CONSTELLATION_GPS: return "GPS";
+            case GnssStatus.CONSTELLATION_GLONASS: return "GLONASS";
+            case GnssStatus.CONSTELLATION_GALILEO: return "Galileo";
+            case GnssStatus.CONSTELLATION_BEIDOU: return "BeiDou";
+            case GnssStatus.CONSTELLATION_QZSS: return "QZSS";
+            case GnssStatus.CONSTELLATION_IRNSS: return "IRNSS";
+            case GnssStatus.CONSTELLATION_SBAS: return "SBAS";
+            default: return "GNSS";
+        }
+    }
+
+    private String signalBar(float cn0) {
+        int bars = cn0 >= 40 ? 5 : cn0 >= 32 ? 4 : cn0 >= 25 ? 3 : cn0 >= 18 ? 2 : cn0 > 0 ? 1 : 0;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 5; i++) sb.append(i < bars ? "█" : "░");
+        return sb.toString();
     }
 }

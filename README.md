@@ -59,7 +59,7 @@ Zovara is an Android anti-theft app that helps you protect your phone **before**
 
 | Feature | What it does |
 | --- | --- |
-| 🗺️ Track tab map | Native map view (no WebView, no remote code) showing this phone's current/last location with marker, zoom +/−, and Street/Satellite toggle. Street tiles © OpenStreetMap contributors; satellite tiles Esri, Maxar, Earthstar Geographics — attribution shown on the map. Map tiles load over the internet, so tile servers see the approximate map area (see privacy). |
+| 🗺️ Track tab map | Native map view (no WebView, no remote code) showing this phone's current/last location with a pulsing marker that glides between fixes, smooth pinch/button zoom, drag with inertia, double-tap / two-finger-tap zoom, a Recenter fly-to button, tile fade-in (no blank grid while loading), and Street/Satellite toggle. Street tiles © OpenStreetMap contributors; satellite tiles Esri, Maxar, Earthstar Geographics — attribution shown on the map. Map tiles load over the internet, so tile servers see the approximate map area (see privacy). |
 | 🔋 Device card | Phone model, battery % + charging state, guard status (live tracking on/off), protection score, Device ID, GPS coordinates and last update time. |
 | 📶 SIM alert card | After a real detected SIM change, a red dismissible card shows the alert time, old/new SIM, GPS at alert time, and an Open Maps link. |
 | ⚡ Track Live / Refresh / Open Maps | Start/stop the opt-in live-tracking service (same consent flow), refresh GPS, or open the saved position in your Maps app. While live tracking is ON, the map marker updates automatically. |
@@ -184,7 +184,7 @@ FRP checklist (Protection tab):
 
 **Remote commands:** Remote tab → *Locate / Alarm / Lock / Lost Mode on paired phone*. Today (local test mode) commands are queued and shown in **Command history**; use *Test: run queued commands on THIS phone* to see them execute. After Firebase setup, the same buttons deliver through the cloud by push notification — **never by SMS**.
 
-**Track tab (Phase 3):** open **Track** to see this phone on the map with battery, guard status, GPS and last update. Use **+ / −** to zoom and **Satellite/Street** to switch map type. **Track Live** starts/stops live tracking (consent first); **Refresh location** gets a fresh GPS fix; **Open Maps** opens the position in your Maps app. If a SIM change was detected, a red alert card appears with time, GPS and a Maps link — dismiss it after checking. Until Firebase setup, this map shows **this phone only**.
+**Track tab (Phase 3):** open **Track** to see this phone on the map with battery, guard status, GPS and last update. Drag to move the map, pinch or double-tap to zoom in, two-finger tap to zoom out, use **+ / −** for animated zoom, **◎ Recenter** to fly back to your phone, and **Satellite/Street** to switch map type. **Track Live** starts/stops live tracking (consent first); **Refresh location** gets a fresh GPS fix; **Open Maps** opens the position in your Maps app. If a SIM change was detected, a red alert card appears with time, GPS and a Maps link — dismiss it after checking. Until Firebase setup, this map shows **this phone only**.
 
 **Phase 4 guards:** Protection tab → **Low Battery Guard** (on by default) saves your last location at 10% battery — check the Track tab alert card after charging. **Fake Power Off**: turn it on, then *Test Fake Power Off now* (or long-press the Zovara icon → *Fake Power Off*); the screen fades to black like a real shutdown — double-tap and enter your PIN to exit. **GPS satellite check:** Track tab → *Refresh satellites* (outdoors works best). **History tab** shows every typed security event. Turning guards off, changing PIN, unpairing, stopping live tracking, or clearing history asks for your PIN first.
 
@@ -305,6 +305,7 @@ After Phase 2 (backend/push), privacy policy, Data Safety form, signed AAB, Play
 - [x] **Phase 2 foundation:** pairing, opt-in live-tracking service, remote-command panel + history, USB Guard, Firebase-ready backend layer (local test mode)
 - [x] **Phase 3 map UI (v1.2):** Track tab with OSM/Esri map, device/battery card, SIM-alert card, Track Live / Refresh / Open Maps
 - [x] **Phase 4 guards (v1.3):** Low Battery Guard, GPS satellite check, Fake Power Off decoy, PIN-gated settings, typed trigger history
+- [x] **Map animation polish (v1.4):** smooth fractional zoom, pan inertia, pulsing/gliding marker, tile fade-in with scaled fallback tiles, Recenter fly-to
 - [ ] **Phase 2 cloud go-live:** Samiul's Firebase project + google-services.json, Auth, Firestore sync, FCM push delivery, security rules, trusted-contact alerts, background guard service, app-lock enforcement
 - [ ] **Phase 3 — Play Store readiness:**
   - [ ] Privacy policy page (public URL)

@@ -1,0 +1,1024 @@
+package com.zovara.antitheft;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.Camera;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.media.AudioManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.telephony.TelephonyManager;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * Zovara: Anti-Theft Guard — Phase 1 real local MVP.
+ * Everything here runs on the phone itself. Remote control from another
+ * phone (backend + push) is Phase 2 and is labelled as such in the UI.
+ */
+public class MainActivity extends Activity {
+
+    static final int NAVY = 0xFF0A1628;
+    static final int CARD = 0xFF12233F;
+    static final int GREEN = 0xFF22C55E;
+    static final int GREEN_DARK = 0xFF15803D;
+    static final int WHITE = 0xFFFFFFFF;
+    static final int MUTED = 0xFF9FB3C8;
+    static final int RED = 0xFFEF4444;
+    static final int AMBER = 0xFFF59E0B;
+
+    private LinearLayout content;
+    private String currentTab = "Home";
+    private Ringtone alarmRingtone;
+    private boolean alarmPlaying = false;
+    private SensorManager sensorManager;
+    private SensorEventListener motionListener;
+    private boolean motionArmed = false;
+    private float[] lastAccel = null;
+    private BroadcastReceiver powerReceiver;
+    private boolean chargerArmed = false;
+    private int wrongPinCount = 0;
+
+    private SharedPreferences prefs() { return Store.prefs(this); }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildShell();
+        showTab("Home");
+        checkSimOnStart();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopAlarm();
+        disarmMotion();
+        disarmCharger();
+        super.onDestroy();
+    }
+
+    // ---------- shell & UI helpers ----------
+
+    private void buildShell() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(NAVY);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(14), dp(16), dp(8));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        logo.setLayoutParams(lp);
+        header.addView(logo);
+
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(12), 0, 0, 0);
+        titles.addView(text("Zovara", 26, WHITE, true));
+        titles.addView(text("Anti-Theft Guard", 14, GREEN, true));
+        titles.addView(text("Even if your phone is stolen, Zovara stands guard.", 12, MUTED, false));
+        header.addView(titles);
+        root.addView(header);
+
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(dp(12), dp(6), dp(12), dp(6));
+        String[] names = {"Home", "Protection", "Thief Test", "Contacts", "Play Store"};
+        for (String name : names) {
+            Button b = new Button(this);
+            b.setText(name);
+            b.setAllCaps(false);
+            b.setTextSize(15);
+            b.setTextColor(WHITE);
+            b.setBackground(rounded(name.equals(currentTab) ? GREEN_DARK : CARD, 24));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
+            bp.setMargins(dp(4), 0, dp(4), 0);
+            b.setLayoutParams(bp);
+            b.setPadding(dp(18), 0, dp(18), 0);
+            final String target = name;
+            b.setOnClickListener(v -> { currentTab = target; buildShellRefresh(); });
+            tabs.addView(b);
+        }
+        tabScroll.addView(tabs);
+        root.addView(tabScroll);
+
+        ScrollView scroll = new ScrollView(this);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(8), dp(16), dp(28));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+    }
+
+    private void buildShellRefresh() {
+        buildShell();
+        showTab(currentTab);
+    }
+
+    private void showTab(String tab) {
+        currentTab = tab;
+        content.removeAllViews();
+        switch (tab) {
+            case "Protection": protectionTab(); break;
+            case "Thief Test": thiefTestTab(); break;
+            case "Contacts": contactsTab(); break;
+            case "Play Store": playStoreTab(); break;
+            default: homeTab(); break;
+        }
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private TextView text(String s, int sizeSp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sizeSp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, dp(2), 0, dp(2));
+        return t;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(rounded(CARD, 18));
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.setMargins(0, dp(6), 0, dp(6));
+        c.setLayoutParams(p);
+        content.addView(c);
+        return c;
+    }
+
+    private Button bigButton(LinearLayout parent, String label, int color, View.OnClickListener click) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(17);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(WHITE);
+        b.setBackground(rounded(color, 16));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
+        p.setMargins(0, dp(6), 0, dp(6));
+        b.setLayoutParams(p);
+        b.setOnClickListener(click);
+        parent.addView(b);
+        return b;
+    }
+
+    private EditText input(LinearLayout parent, String hint, String value, boolean numeric) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(MUTED);
+        e.setText(value == null ? "" : value);
+        e.setTextColor(WHITE);
+        e.setTextSize(16);
+        e.setBackground(rounded(0xFF0D1D33, 12));
+        e.setPadding(dp(14), dp(12), dp(14), dp(12));
+        if (numeric) e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.setMargins(0, dp(5), 0, dp(5));
+        e.setLayoutParams(p);
+        parent.addView(e);
+        return e;
+    }
+
+    private void switchRow(LinearLayout parent, String label, String sub, String key, boolean def) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text(label, 16, WHITE, true));
+        if (sub != null) texts.addView(text(sub, 13, MUTED, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs().getBoolean(key, def));
+        sw.setOnCheckedChangeListener((v, checked) -> {
+            prefs().edit().putBoolean(key, checked).apply();
+            Store.logEvent(this, label + (checked ? " turned ON" : " turned OFF"));
+        });
+        row.addView(sw);
+        parent.addView(row);
+    }
+
+    private void checkRow(LinearLayout parent, String label, String key) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setTextColor(WHITE);
+        cb.setTextSize(15);
+        cb.setPadding(dp(4), dp(8), 0, dp(8));
+        cb.setChecked(prefs().getBoolean(key, false));
+        cb.setOnCheckedChangeListener((v, checked) ->
+                prefs().edit().putBoolean(key, checked).apply());
+        parent.addView(cb);
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+    }
+
+    private void infoDialog(String title, String message) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    // ---------- protection score ----------
+
+    private int protectionScore() {
+        SharedPreferences p = prefs();
+        int score = 0;
+        if (p.contains("pin_hash")) score += 20;
+        if (!p.getString("trusted_phone", "").isEmpty()) score += 15;
+        if (!p.getString("imei", "").isEmpty()) score += 10;
+        if (isAdminActive()) score += 20;
+        if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) score += 15;
+        if (!p.getString("sim_fingerprint", "").isEmpty()) score += 10;
+        int frp = 0;
+        String[] frpKeys = {"frp_google", "frp_lock", "frp_2step", "frp_findmy", "frp_theft", "frp_recovery"};
+        for (String k : frpKeys) if (p.getBoolean(k, false)) frp++;
+        score += (int) Math.round(frp * 10.0 / frpKeys.length);
+        return Math.min(score, 100);
+    }
+
+    // ---------- Home tab ----------
+
+    private void homeTab() {
+        LinearLayout score = card();
+        int s = protectionScore();
+        score.addView(text("Protection score", 15, MUTED, true));
+        score.addView(text(s + "%", 44, s >= 70 ? GREEN : AMBER, true));
+        score.addView(text(s >= 70 ? "Your phone is well protected."
+                : "Finish the setup below to protect your phone fully.", 15, WHITE, false));
+        score.addView(text("Z means zero chance for thieves.", 13, MUTED, false));
+
+        LinearLayout lost = card();
+        lost.addView(text("Lost Mode", 18, WHITE, true));
+        lost.addView(text("Shows a lock message with your trusted contact number. "
+                + "In Phase 2 you will turn this on remotely from another phone.", 14, MUTED, false));
+        bigButton(lost, "Turn on Lost Mode", RED, v -> showLostMode());
+
+        LinearLayout quick = card();
+        quick.addView(text("Quick actions", 18, WHITE, true));
+        bigButton(quick, alarmPlaying ? "Stop loud alarm" : "Play loud alarm", GREEN_DARK,
+                v -> { if (alarmPlaying) stopAlarm(); else startAlarm("Manual alarm test"); buildShellRefresh(); });
+        bigButton(quick, "Show my location", CARD, v -> fetchLocation());
+        bigButton(quick, "Lock phone now (Device Admin)", CARD, v -> lockNow());
+        String lastLoc = prefs().getString("last_location", "");
+        if (!lastLoc.isEmpty()) quick.addView(text("Last saved location: " + lastLoc, 13, MUTED, false));
+
+        LinearLayout events = card();
+        events.addView(text("Recent activity", 18, WHITE, true));
+        String log = prefs().getString("events", "");
+        events.addView(text(log.isEmpty() ? "No activity yet. Turn on protection features to see events here."
+                : log, 13, MUTED, false));
+        bigButton(events, "Clear activity log", CARD, v -> {
+            prefs().edit().remove("events").apply();
+            buildShellRefresh();
+        });
+    }
+
+    // ---------- Protection tab ----------
+
+    private void protectionTab() {
+        LinearLayout pin = card();
+        pin.addView(text("Zovara PIN", 18, WHITE, true));
+        pin.addView(text(prefs().contains("pin_hash")
+                ? "PIN is set. It protects Lost Mode exit and app settings."
+                : "Set a 4-6 digit PIN. It protects Lost Mode exit and app settings.", 14, MUTED, false));
+        bigButton(pin, prefs().contains("pin_hash") ? "Change PIN" : "Set PIN", GREEN_DARK,
+                v -> setPinDialog());
+
+        LinearLayout guards = card();
+        guards.addView(text("Guards", 18, WHITE, true));
+        guards.addView(text("Motion and charger guards work while Zovara is open and armed. "
+                + "Background guard service comes in Phase 2.", 13, MUTED, false));
+        bigButton(guards, motionArmed ? "Motion alarm: ARMED (tap to disarm)" : "Arm motion alarm",
+                motionArmed ? RED : GREEN_DARK,
+                v -> { if (motionArmed) disarmMotion(); else armMotion(); buildShellRefresh(); });
+        bigButton(guards, chargerArmed ? "Charger alarm: ARMED (tap to disarm)" : "Arm charger-unplug alarm",
+                chargerArmed ? RED : GREEN_DARK,
+                v -> { if (chargerArmed) disarmCharger(); else armCharger(); buildShellRefresh(); });
+        switchRow(guards, "Wrong-PIN intruder selfie",
+                "Take a front-camera photo after wrong PIN entries in Zovara", "feat_selfie", true);
+        switchRow(guards, "SIM change alert",
+                "Warn if the SIM fingerprint changes", "feat_sim", true);
+        switchRow(guards, "Fake shutdown (Phase 2)",
+                "Needs advanced device-owner setup; saved as your preference", "feat_fake_shutdown", false);
+
+        LinearLayout admin = card();
+        admin.addView(text("Device Admin", 18, WHITE, true));
+        admin.addView(text(isAdminActive()
+                ? "Active. Zovara can lock the phone immediately and notice failed unlock attempts."
+                : "Not active. Turn it on so Zovara can lock the phone immediately if it is stolen.",
+                14, MUTED, false));
+        if (!isAdminActive()) {
+            bigButton(admin, "Activate Device Admin", GREEN_DARK, v -> requestAdmin());
+        } else {
+            bigButton(admin, "Lock phone now", RED, v -> lockNow());
+        }
+        int failed = prefs().getInt("failed_unlocks", 0);
+        if (failed > 0) admin.addView(text("Failed unlock attempts: " + failed, 14, AMBER, true));
+
+        LinearLayout sim = card();
+        sim.addView(text("SIM protection", 18, WHITE, true));
+        String fp = prefs().getString("sim_fingerprint", "");
+        sim.addView(text(fp.isEmpty()
+                ? "Save your current SIM fingerprint. If a thief changes the SIM, Zovara will warn on next open."
+                : "Saved SIM: " + fp, 14, MUTED, false));
+        bigButton(sim, fp.isEmpty() ? "Save current SIM" : "Check SIM now", GREEN_DARK,
+                v -> checkSim(true));
+
+        LinearLayout loc = card();
+        loc.addView(text("Location", 18, WHITE, true));
+        String lastLoc = prefs().getString("last_location", "");
+        loc.addView(text(lastLoc.isEmpty() ? "No location saved yet." : "Last saved: " + lastLoc, 14, MUTED, false));
+        bigButton(loc, "Get current location", GREEN_DARK, v -> fetchLocation());
+
+        LinearLayout appLock = card();
+        appLock.addView(text("App lock list", 18, WHITE, true));
+        appLock.addView(text("Choose apps to protect. Real enforcement (usage-access) is Phase 2; "
+                + "your choices are saved now.", 13, MUTED, false));
+        switchRow(appLock, "bKash", null, "lock_bkash", false);
+        switchRow(appLock, "WhatsApp", null, "lock_whatsapp", false);
+        switchRow(appLock, "Gallery", null, "lock_gallery", false);
+        switchRow(appLock, "Banking apps", null, "lock_bank", false);
+        switchRow(appLock, "Messenger", null, "lock_messenger", false);
+
+        LinearLayout frp = card();
+        frp.addView(text("Factory Reset Protection checklist", 18, WHITE, true));
+        frp.addView(text("If a thief factory-resets the phone, Zovara is removed — but these steps "
+                + "make the phone useless to them.", 13, MUTED, false));
+        checkRow(frp, "Google account signed in on this phone", "frp_google");
+        checkRow(frp, "Strong screen lock (PIN / pattern / fingerprint)", "frp_lock");
+        checkRow(frp, "Google 2-Step Verification turned on", "frp_2step");
+        checkRow(frp, "Find My Device turned on", "frp_findmy");
+        checkRow(frp, "Android Theft Protection turned on (if available)", "frp_theft");
+        checkRow(frp, "Recovery phone and email added to Google account", "frp_recovery");
+        checkRow(frp, "IMEI saved in Zovara (Contacts tab)", "frp_imei");
+        checkRow(frp, "Phone box / receipt kept safely", "frp_box");
+    }
+
+    // ---------- Thief Test tab ----------
+
+    private void thiefTestTab() {
+        LinearLayout intro = card();
+        intro.addView(text("Thief Test", 20, WHITE, true));
+        intro.addView(text("Pretend to be the thief and see how Zovara reacts. "
+                + "Alarm, PIN pad and selfie are real; SIM/factory-reset scenarios are simulations.",
+                14, MUTED, false));
+
+        LinearLayout t = card();
+        bigButton(t, "Test: wrong PIN (intruder selfie)", GREEN_DARK, v -> pinPadDialog(true));
+        bigButton(t, "Test: loud alarm", GREEN_DARK,
+                v -> { startAlarm("Thief test alarm"); toast("Alarm playing. Stop it from Home."); });
+        bigButton(t, "Test: phone picked up (motion)", CARD,
+                v -> simulate("Motion detected — phone was picked up", true));
+        bigButton(t, "Test: SIM changed", CARD,
+                v -> simulate("SIM change detected. Alert would go to your trusted contact in Phase 2.", false));
+        bigButton(t, "Test: charger unplugged", CARD,
+                v -> simulate("Charger unplugged while armed", true));
+        bigButton(t, "Test: thief factory-resets the phone", CARD, v -> infoDialog(
+                "Factory reset scenario",
+                "Zovara would be removed by a factory reset. But with the FRP checklist done, "
+                        + "the phone asks for YOUR Google account password after reset, and you can "
+                        + "block the IMEI through a police GD and your operator. "
+                        + "That is why early alerts (selfie, SIM, location) matter most."));
+        String selfie = prefs().getString("last_selfie", "");
+        if (!selfie.isEmpty()) {
+            t.addView(text("Last intruder selfie saved: " + selfie, 13, MUTED, false));
+        }
+    }
+
+    private void simulate(String message, boolean withAlarm) {
+        Store.logEvent(this, message);
+        if (withAlarm) startAlarm(message);
+        infoDialog("Zovara alert", message + (withAlarm ? "\n\nLoud alarm started. Stop it from the Home tab." : ""));
+    }
+
+    // ---------- Contacts tab ----------
+
+    private void contactsTab() {
+        LinearLayout c = card();
+        c.addView(text("Trusted contact", 18, WHITE, true));
+        c.addView(text("This person is shown on the Lost Mode screen and will receive alerts in Phase 2.",
+                14, MUTED, false));
+        EditText name = input(c, "Trusted contact name", prefs().getString("trusted_name", ""), false);
+        EditText phone = input(c, "Trusted contact phone number", prefs().getString("trusted_phone", ""), true);
+        bigButton(c, "Save trusted contact", GREEN_DARK, v -> {
+            prefs().edit()
+                    .putString("trusted_name", name.getText().toString().trim())
+                    .putString("trusted_phone", phone.getText().toString().trim())
+                    .apply();
+            Store.logEvent(this, "Trusted contact saved");
+            toast("Trusted contact saved");
+            buildShellRefresh();
+        });
+        String savedPhone = prefs().getString("trusted_phone", "");
+        if (!savedPhone.isEmpty()) {
+            bigButton(c, "Call trusted contact", CARD, v -> {
+                Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + savedPhone));
+                startActivity(i);
+            });
+        }
+
+        LinearLayout imei = card();
+        imei.addView(text("IMEI backup", 18, WHITE, true));
+        imei.addView(text("Dial *#06# on your phone to see the IMEI. Save it here and also on paper. "
+                + "You need it for a police GD and IMEI blocking if the phone is stolen.", 14, MUTED, false));
+        EditText imeiInput = input(imei, "IMEI number", prefs().getString("imei", ""), true);
+        bigButton(imei, "Save IMEI", GREEN_DARK, v -> {
+            prefs().edit().putString("imei", imeiInput.getText().toString().trim())
+                    .putBoolean("frp_imei", !imeiInput.getText().toString().trim().isEmpty())
+                    .apply();
+            toast("IMEI saved");
+            buildShellRefresh();
+        });
+
+        LinearLayout stolen = card();
+        stolen.addView(text("If your phone is stolen", 18, WHITE, true));
+        stolen.addView(text(
+                "1. Use Google Find My Device from another phone to locate, lock or erase.\n"
+                        + "2. Call your trusted contact and family; warn them about fake calls.\n"
+                        + "3. File a police GD with the IMEI number.\n"
+                        + "4. Ask your mobile operator to block the SIM and IMEI.\n"
+                        + "5. Change passwords for Google, bKash and banking apps.\n"
+                        + "6. Do not pay anyone who claims they found the phone without proof.",
+                14, WHITE, false));
+    }
+
+    // ---------- Play Store tab ----------
+
+    private void playStoreTab() {
+        LinearLayout p = card();
+        p.addView(text("Play Store plan", 20, WHITE, true));
+        p.addView(text("Listing title: Zovara: Anti-Theft Guard\n"
+                + "Tagline: Even if your phone is stolen, Zovara stands guard.", 14, MUTED, false));
+
+        LinearLayout check = card();
+        check.addView(text("Release checklist", 18, WHITE, true));
+        checkRow(check, "Phase 1: real Android app (this build)", "play_phase1");
+        checkRow(check, "Phase 2: backend account + push remote lock/alarm", "play_backend");
+        checkRow(check, "Privacy policy page published (URL)", "play_privacy");
+        checkRow(check, "Data Safety form filled in Play Console", "play_datasafety");
+        checkRow(check, "Store listing: icon, screenshots, descriptions", "play_listing");
+        checkRow(check, "Content rating questionnaire", "play_rating");
+        checkRow(check, "Sensitive permission declarations (location, camera)", "play_declarations");
+        checkRow(check, "Signed Android App Bundle (AAB) built", "play_aab");
+        checkRow(check, "Play Console account opened (one-time US$25)", "play_account");
+        checkRow(check, "Identity and device verification done", "play_verify");
+        checkRow(check, "Closed test: 12 testers for 14 days", "play_testers");
+        checkRow(check, "Production release approved", "play_release");
+
+        LinearLayout notes = card();
+        notes.addView(text("Important Play Store decisions", 18, WHITE, true));
+        notes.addView(text(
+                "• No SMS or call-log permissions in v1 — Google restricts them mainly to default SMS/Phone apps. "
+                        + "Remote commands will use push notifications instead.\n"
+                        + "• Location and camera need clear in-app explanation and consent before the system prompt.\n"
+                        + "• Only Samiul can pay the US$25 fee, verify identity, and recruit 12 testers. "
+                        + "Everything else can be prepared for him.",
+                14, WHITE, false));
+    }
+
+    // ---------- alarm ----------
+
+    private void startAlarm(String reason) {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+                am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0);
+            }
+            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            stopAlarm();
+            alarmRingtone = RingtoneManager.getRingtone(this, uri);
+            if (alarmRingtone != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) alarmRingtone.setLooping(true);
+                alarmRingtone.play();
+                alarmPlaying = true;
+            }
+            Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null) {
+                long[] pattern = {0, 600, 300, 600, 300, 600};
+                vib.vibrate(VibrationEffect.createWaveform(pattern, -1));
+            }
+            Store.logEvent(this, "Loud alarm started: " + reason);
+        } catch (Exception e) {
+            toast("Could not play alarm: " + e.getMessage());
+        }
+    }
+
+    private void stopAlarm() {
+        if (alarmRingtone != null && alarmRingtone.isPlaying()) alarmRingtone.stop();
+        alarmPlaying = false;
+    }
+
+    // ---------- motion guard ----------
+
+    private void armMotion() {
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        Sensor accel = sensorManager == null ? null
+                : sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (accel == null) { toast("No motion sensor on this phone"); return; }
+        lastAccel = null;
+        final long armedAt = System.currentTimeMillis();
+        motionListener = new SensorEventListener() {
+            @Override public void onSensorChanged(SensorEvent event) {
+                if (System.currentTimeMillis() - armedAt < 3000) {
+                    lastAccel = event.values.clone();
+                    return; // grace period to put the phone down
+                }
+                if (lastAccel != null) {
+                    double dx = event.values[0] - lastAccel[0];
+                    double dy = event.values[1] - lastAccel[1];
+                    double dz = event.values[2] - lastAccel[2];
+                    double delta = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    if (delta > 6.0) {
+                        disarmMotion();
+                        startAlarm("Motion detected — phone was picked up");
+                        infoDialog("Zovara alert", "Motion detected! The phone was picked up. Loud alarm started.");
+                        buildShellRefresh();
+                        return;
+                    }
+                }
+                lastAccel = event.values.clone();
+            }
+            @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+        };
+        sensorManager.registerListener(motionListener, accel, SensorManager.SENSOR_DELAY_NORMAL);
+        motionArmed = true;
+        Store.logEvent(this, "Motion alarm armed");
+        toast("Motion alarm armed. Put the phone down; picking it up triggers the alarm.");
+    }
+
+    private void disarmMotion() {
+        if (sensorManager != null && motionListener != null) {
+            sensorManager.unregisterListener(motionListener);
+        }
+        motionArmed = false;
+    }
+
+    // ---------- charger guard ----------
+
+    private void armCharger() {
+        IntentFilter filter = new IntentFilter(Intent.ACTION_POWER_DISCONNECTED);
+        powerReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                disarmCharger();
+                startAlarm("Charger unplugged while armed");
+                infoDialog("Zovara alert", "Charger was unplugged! Loud alarm started.");
+                buildShellRefresh();
+            }
+        };
+        registerReceiver(powerReceiver, filter);
+        chargerArmed = true;
+        Store.logEvent(this, "Charger-unplug alarm armed");
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        boolean plugged = battery != null
+                && battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        toast(plugged ? "Charger alarm armed. Unplugging will trigger the alarm."
+                : "Charger alarm armed. Plug in the charger; unplugging will trigger the alarm.");
+    }
+
+    private void disarmCharger() {
+        if (powerReceiver != null) {
+            try { unregisterReceiver(powerReceiver); } catch (Exception ignored) {}
+            powerReceiver = null;
+        }
+        chargerArmed = false;
+    }
+
+    // ---------- location ----------
+
+    private boolean hasPermission(String perm) {
+        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void fetchLocation() {
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, 101);
+            toast("Allow location permission, then tap again.");
+            return;
+        }
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) { toast("Location service not available"); return; }
+        Location best = null;
+        try {
+            for (String provider : lm.getProviders(true)) {
+                Location l = lm.getLastKnownLocation(provider);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+        } catch (SecurityException ignored) {}
+        if (best != null) {
+            saveAndShowLocation(best);
+        } else {
+            toast("Getting fresh location…");
+        }
+        try {
+            lm.requestSingleUpdate(LocationManager.GPS_PROVIDER, new LocationListener() {
+                @Override public void onLocationChanged(Location location) { saveAndShowLocation(location); }
+                @Override public void onProviderEnabled(String provider) {}
+                @Override public void onProviderDisabled(String provider) {}
+                @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+            }, null);
+        } catch (Exception e) {
+            if (best == null) toast("Could not get location. Turn on GPS and try again.");
+        }
+    }
+
+    private void saveAndShowLocation(Location loc) {
+        String when = new SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH).format(new Date(loc.getTime()));
+        String text = String.format(Locale.US, "%.6f, %.6f (%s)", loc.getLatitude(), loc.getLongitude(), when);
+        prefs().edit().putString("last_location", text).apply();
+        Store.logEvent(this, "Location saved: " + text);
+        new AlertDialog.Builder(this)
+                .setTitle("Current location")
+                .setMessage(text + "\n\nIn Phase 2 this location can be sent to your trusted contact automatically.")
+                .setPositiveButton("Open in Maps", (d, w) -> {
+                    Uri uri = Uri.parse("geo:" + loc.getLatitude() + "," + loc.getLongitude()
+                            + "?q=" + loc.getLatitude() + "," + loc.getLongitude() + "(My phone)");
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // ---------- SIM detection ----------
+
+    private String simFingerprint() {
+        try {
+            TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return "";
+            String operator = tm.getSimOperatorName();
+            String country = tm.getSimCountryIso();
+            String network = tm.getNetworkOperatorName();
+            int state = tm.getSimState();
+            if (operator == null || operator.isEmpty()) operator = "No SIM / unknown";
+            return operator + " / " + (country == null ? "?" : country.toUpperCase(Locale.US))
+                    + " / " + (network == null ? "?" : network) + " / state " + state;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void checkSimOnStart() {
+        if (!prefs().getBoolean("feat_sim", true)) return;
+        String saved = prefs().getString("sim_fingerprint", "");
+        if (saved.isEmpty()) return;
+        String now = simFingerprint();
+        if (!now.isEmpty() && !now.equals(saved)) {
+            Store.logEvent(this, "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
+        }
+    }
+
+    private void checkSim(boolean interactive) {
+        if (!hasPermission(Manifest.permission.READ_PHONE_STATE)) {
+            requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE}, 102);
+            toast("Allow phone permission, then tap again.");
+            return;
+        }
+        String now = simFingerprint();
+        String saved = prefs().getString("sim_fingerprint", "");
+        if (saved.isEmpty()) {
+            prefs().edit().putString("sim_fingerprint", now).apply();
+            Store.logEvent(this, "SIM fingerprint saved: " + now);
+            infoDialog("SIM saved", "Current SIM saved:\n" + now
+                    + "\n\nIf the SIM changes, Zovara will warn when the app opens.");
+        } else if (now.equals(saved)) {
+            infoDialog("SIM OK", "SIM is unchanged:\n" + now);
+        } else {
+            Store.logEvent(this, "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
+            infoDialog("SIM CHANGED!", "Saved SIM: " + saved + "\nCurrent SIM: " + now
+                    + "\n\nIf you did not change the SIM, treat this as a theft warning.");
+        }
+        if (interactive) buildShellRefresh();
+    }
+
+    // ---------- Device Admin ----------
+
+    private ComponentName adminComponent() {
+        return new ComponentName(this, ZovaraAdminReceiver.class);
+    }
+
+    private boolean isAdminActive() {
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        return dpm != null && dpm.isAdminActive(adminComponent());
+    }
+
+    private void requestAdmin() {
+        Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+        intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent());
+        intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "Zovara uses Device Admin to lock the phone immediately if it is stolen, "
+                        + "and to notice failed unlock attempts.");
+        startActivity(intent);
+    }
+
+    private void lockNow() {
+        if (!isAdminActive()) {
+            infoDialog("Device Admin needed",
+                    "Activate Device Admin in the Protection tab first, then Zovara can lock the phone immediately.");
+            return;
+        }
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        if (dpm != null) {
+            Store.logEvent(this, "Phone locked with Device Admin");
+            dpm.lockNow();
+        }
+    }
+
+    // ---------- PIN ----------
+
+    private void setPinDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        EditText pin1 = input(box, "New PIN (4-6 digits)", "", true);
+        EditText pin2 = input(box, "Repeat PIN", "", true);
+        pin1.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin2.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Set Zovara PIN")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String a = pin1.getText().toString().trim();
+                    String b = pin2.getText().toString().trim();
+                    if (a.length() < 4 || a.length() > 6) { toast("PIN must be 4-6 digits"); return; }
+                    if (!a.equals(b)) { toast("PINs do not match"); return; }
+                    String salt = UUID.randomUUID().toString();
+                    prefs().edit()
+                            .putString("pin_salt", salt)
+                            .putString("pin_hash", Store.hashPin(a, salt))
+                            .apply();
+                    Store.logEvent(this, "Zovara PIN set");
+                    toast("PIN saved");
+                    buildShellRefresh();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private boolean checkPin(String pin) {
+        String salt = prefs().getString("pin_salt", "");
+        String hash = prefs().getString("pin_hash", "");
+        return !hash.isEmpty() && hash.equals(Store.hashPin(pin, salt));
+    }
+
+    /** PIN pad. In thief-test mode a wrong PIN triggers the intruder selfie. */
+    private void pinPadDialog(boolean thiefTest) {
+        if (!prefs().contains("pin_hash")) {
+            infoDialog("Set a PIN first", "Go to the Protection tab and set your Zovara PIN, then try again.");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        box.addView(text(thiefTest ? "Thief test: enter a WRONG PIN to trigger the intruder selfie."
+                : "Enter your Zovara PIN.", 14, MUTED, false));
+        EditText pin = input(box, "PIN", "", true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Enter PIN")
+                .setView(box)
+                .setPositiveButton("Unlock", (d, w) -> {
+                    String entered = pin.getText().toString().trim();
+                    if (checkPin(entered)) {
+                        wrongPinCount = 0;
+                        toast("Correct PIN. Welcome back!");
+                        Store.logEvent(this, "Correct PIN entered");
+                    } else {
+                        wrongPinCount++;
+                        Store.logEvent(this, "Wrong PIN entered (#" + wrongPinCount + ")");
+                        toast("Wrong PIN!");
+                        if (prefs().getBoolean("feat_selfie", true)) {
+                            captureIntruderSelfie();
+                        }
+                    }
+                    buildShellRefresh();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---------- intruder selfie (legacy Camera API, front camera) ----------
+
+    private void captureIntruderSelfie() {
+        if (!hasPermission(Manifest.permission.CAMERA)) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, 103);
+            toast("Allow camera permission for intruder selfie, then test again.");
+            return;
+        }
+        try {
+            int frontId = -1;
+            for (int i = 0; i < Camera.getNumberOfCameras(); i++) {
+                Camera.CameraInfo info = new Camera.CameraInfo();
+                Camera.getCameraInfo(i, info);
+                if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) { frontId = i; break; }
+            }
+            if (frontId < 0) { toast("No front camera on this phone"); return; }
+
+            final Camera camera = Camera.open(frontId);
+            SurfaceView preview = new SurfaceView(this);
+            FrameLayout holder = new FrameLayout(this);
+            holder.addView(preview, new FrameLayout.LayoutParams(1, 1));
+            content.addView(holder);
+
+            preview.getHolder().addCallback(new SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(SurfaceHolder h) {
+                    try {
+                        camera.setPreviewDisplay(h);
+                        camera.startPreview();
+                        camera.takePicture(null, null, (data, cam) -> {
+                            try {
+                                String name = "intruder_" + System.currentTimeMillis() + ".jpg";
+                                File file = new File(getFilesDir(), name);
+                                FileOutputStream fos = new FileOutputStream(file);
+                                fos.write(data);
+                                fos.close();
+                                prefs().edit().putString("last_selfie", file.getAbsolutePath()).apply();
+                                Store.logEvent(MainActivity.this,
+                                        "Intruder selfie captured after wrong PIN: " + name);
+                                toast("Intruder selfie captured and saved inside Zovara.");
+                            } catch (Exception e) {
+                                toast("Selfie save failed: " + e.getMessage());
+                            } finally {
+                                try { cam.stopPreview(); cam.release(); } catch (Exception ignored) {}
+                                content.removeView(holder);
+                                buildShellRefresh();
+                            }
+                        });
+                    } catch (Exception e) {
+                        toast("Camera failed: " + e.getMessage());
+                        try { camera.release(); } catch (Exception ignored) {}
+                        content.removeView(holder);
+                    }
+                }
+                @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int ht) {}
+                @Override public void surfaceDestroyed(SurfaceHolder h) {}
+            });
+        } catch (Exception e) {
+            toast("Camera not available: " + e.getMessage());
+        }
+    }
+
+    // ---------- Lost Mode ----------
+
+    private void showLostMode() {
+        String name = prefs().getString("trusted_name", "");
+        String phone = prefs().getString("trusted_phone", "");
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF7F1D1D);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(dp(28), dp(28), dp(28), dp(28));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        root.addView(logo, new LinearLayout.LayoutParams(dp(110), dp(110)));
+        root.addView(text("THIS PHONE IS LOST", 30, WHITE, true));
+        root.addView(text("This phone is protected by Zovara.\nPlease return it to its owner.",
+                17, WHITE, false));
+        if (!phone.isEmpty()) {
+            root.addView(text("Call: " + (name.isEmpty() ? "" : name + " ") + phone, 20, WHITE, true));
+            Button call = new Button(this);
+            call.setText("Call owner contact");
+            call.setAllCaps(false);
+            call.setTextSize(18);
+            call.setTextColor(WHITE);
+            call.setBackground(rounded(GREEN_DARK, 16));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+            cp.setMargins(0, dp(16), 0, dp(8));
+            call.setLayoutParams(cp);
+            call.setOnClickListener(v ->
+                    startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone))));
+            root.addView(call);
+        } else {
+            root.addView(text("Add a trusted contact in the Contacts tab so a finder can call you.",
+                    15, WHITE, false));
+        }
+
+        Button exit = new Button(this);
+        exit.setText("I am the owner — enter PIN");
+        exit.setAllCaps(false);
+        exit.setTextSize(16);
+        exit.setTextColor(WHITE);
+        exit.setBackground(rounded(0xFF450A0A, 16));
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        ep.setMargins(0, dp(20), 0, 0);
+        exit.setLayoutParams(ep);
+        exit.setOnClickListener(v -> exitLostMode());
+        root.addView(exit);
+
+        Store.logEvent(this, "Lost Mode turned ON");
+        setContentView(root);
+    }
+
+    private void exitLostMode() {
+        if (!prefs().contains("pin_hash")) {
+            Store.logEvent(this, "Lost Mode turned OFF (no PIN set)");
+            buildShellRefresh();
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        EditText pin = input(box, "Owner PIN", "", true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Owner PIN")
+                .setView(box)
+                .setPositiveButton("Unlock", (d, w) -> {
+                    if (checkPin(pin.getText().toString().trim())) {
+                        Store.logEvent(this, "Lost Mode turned OFF by owner");
+                        buildShellRefresh();
+                    } else {
+                        wrongPinCount++;
+                        Store.logEvent(this, "Wrong PIN on Lost Mode screen (#" + wrongPinCount + ")");
+                        toast("Wrong PIN!");
+                        if (prefs().getBoolean("feat_selfie", true)) captureIntruderSelfie();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+}

@@ -1,6 +1,6 @@
 # Zovara: Anti-Theft Guard — Privacy Policy
 
-_Last updated: 26 December 2026 (Phase 2 foundation)_
+_Last updated: 26 December 2026 (Phase 3 map UI)_
 
 Zovara is an Android anti-theft app. This policy explains what data Zovara uses and why.
 
@@ -15,9 +15,13 @@ Zovara is an Android anti-theft app. This policy explains what data Zovara uses 
 - **Device ID, pairing code, paired phone, remote command history** (Phase 2) — to pair your phones and send Locate / Alarm / Lock / Lost Mode commands between them.
 - **USB/charger connection events** (USB Guard, optional) — logged on-device when a cable is connected while USB Guard is on.
 
+## Map tiles (Phase 3)
+
+The Track tab shows a map. Map tile images are downloaded from **OpenStreetMap** (street view) or **Esri World Imagery** (satellite view) servers. Like any map app, this reveals the approximate map area being viewed (tile coordinates) and your IP address to those tile servers. Zovara sends no account, device ID, or tracking identifier with tile requests, and loads no remote code (no WebView). If you never open the Track tab, no tile requests are made.
+
 ## Cloud storage (Phase 2)
 
-Cloud sync is **not live yet**. Until the Firebase project is configured, all data above stays on your device and nothing is uploaded. After Firebase setup and sign-in, live-tracking location points, device/pairing info, and command history will be stored in the owner's Firebase (Firestore) project so paired phones can sync, and remote commands will be delivered by push notification (FCM). This policy will be updated again before cloud sync is enabled for users. Intruder selfies and your PIN are never uploaded.
+Cloud sync is **not live yet**. Until the Firebase project is configured, all data above stays on your device and nothing is uploaded to Zovara/Firebase (map tile requests in the Track tab are the only network traffic, described above). After Firebase setup and sign-in, live-tracking location points, device/pairing info, and command history will be stored in the owner's Firebase (Firestore) project so paired phones can sync, and remote commands will be delivered by push notification (FCM). This policy will be updated again before cloud sync is enabled for users. Intruder selfies and your PIN are never uploaded.
 
 ## What Zovara does not do
 
@@ -27,7 +31,7 @@ Cloud sync is **not live yet**. Until the Firebase project is configured, all da
 
 ## Permissions
 
-Location (including background location only for opt-in live tracking), camera, notifications, foreground service, boot restart (only to resume live tracking you left on), device admin, and motion sensors are used only for the anti-theft features described in the app, with your consent.
+Location (including background location only for opt-in live tracking), internet (map tiles only), camera, notifications, foreground service, boot restart (only to resume live tracking you left on), device admin, and motion sensors are used only for the anti-theft features described in the app, with your consent.
 
 ## Your control
 

@@ -3,6 +3,10 @@
 
     <!-- Location: show current / last known location of the owner's phone -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Phase 3 map: download OpenStreetMap / Esri tile images only.
+         No remote code, no WebView. Tile servers see approximate map area. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Camera: intruder selfie after wrong PIN attempts inside Zovara -->
     <uses-permission android:name="android.permission.CAMERA" />

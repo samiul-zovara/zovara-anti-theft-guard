@@ -149,7 +149,7 @@ public class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(dp(12), dp(6), dp(12), dp(6));
-        String[] names = {"Home", "Protection", "Remote", "Thief Test", "Contacts", "Play Store"};
+        String[] names = {"Home", "Track", "Protection", "Remote", "Thief Test", "Contacts", "Play Store"};
         for (String name : names) {
             Button b = new Button(this);
             b.setText(name);
@@ -189,6 +189,7 @@ public class MainActivity extends Activity {
         currentTab = tab;
         content.removeAllViews();
         switch (tab) {
+            case "Track": trackTab(); break;
             case "Protection": protectionTab(); break;
             case "Remote": remoteTab(); break;
             case "Thief Test": thiefTestTab(); break;
@@ -727,7 +728,10 @@ public class MainActivity extends Activity {
     private void saveAndShowLocation(Location loc) {
         String when = new SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH).format(new Date(loc.getTime()));
         String text = String.format(Locale.US, "%.6f, %.6f (%s)", loc.getLatitude(), loc.getLongitude(), when);
-        prefs().edit().putString("last_location", text).apply();
+        prefs().edit().putString("last_location", text)
+                .putString("last_lat", String.valueOf(loc.getLatitude()))
+                .putString("last_lng", String.valueOf(loc.getLongitude()))
+                .putLong("last_loc_time", loc.getTime()).apply();
         Store.logEvent(this, "Location saved: " + text);
         new AlertDialog.Builder(this)
                 .setTitle("Current location")
@@ -766,6 +770,7 @@ public class MainActivity extends Activity {
         String now = simFingerprint();
         if (!now.isEmpty() && !now.equals(saved)) {
             Store.logEvent(this, "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
+            recordSimAlert(saved, now);
         }
     }
 
@@ -786,6 +791,7 @@ public class MainActivity extends Activity {
             infoDialog("SIM OK", "SIM is unchanged:\n" + now);
         } else {
             Store.logEvent(this, "SIM CHANGE detected! Was: " + saved + " | Now: " + now);
+            recordSimAlert(saved, now);
             infoDialog("SIM CHANGED!", "Saved SIM: " + saved + "\nCurrent SIM: " + now
                     + "\n\nIf you did not change the SIM, treat this as a theft warning.");
         }
@@ -959,6 +965,202 @@ public class MainActivity extends Activity {
         }
     }
 
+
+
+    // ---------- Track tab (Phase 3 map) ----------
+
+    private TileMapView trackMap;
+    private TextView trackCoordsView;
+    private final android.os.Handler trackHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable trackRefresh = new Runnable() {
+        @Override public void run() {
+            if ("Track".equals(currentTab)) {
+                refreshTrackMapFromPrefs();
+                trackHandler.postDelayed(this, 5000);
+            }
+        }
+    };
+
+    private double[] savedLatLng() {
+        try {
+            String la = prefs().getString("last_lat", "");
+            String lo = prefs().getString("last_lng", "");
+            if (!la.isEmpty() && !lo.isEmpty()) {
+                return new double[]{Double.parseDouble(la), Double.parseDouble(lo)};
+            }
+        } catch (Exception ignored) {}
+        // Legacy fallback: parse "lat, lng (date)" text saved by Phase 1/2.
+        try {
+            String t = prefs().getString("last_location", "");
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(-?\\d+\\.\\d+),\\s*(-?\\d+\\.\\d+)").matcher(t);
+            if (m.find()) {
+                return new double[]{Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2))};
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void refreshTrackMapFromPrefs() {
+        double[] ll = savedLatLng();
+        if (ll != null && trackMap != null) trackMap.setLocation(ll[0], ll[1]);
+        if (trackCoordsView != null) {
+            long when = prefs().getLong("last_loc_time", 0);
+            String whenText = when > 0
+                    ? new SimpleDateFormat("dd MMM, HH:mm:ss", Locale.ENGLISH).format(new Date(when))
+                    : "not yet";
+            trackCoordsView.setText(ll == null
+                    ? "GPS: no location saved yet. Tap Refresh location."
+                    : String.format(Locale.US, "GPS: %.6f, %.6f\nLast update: %s",
+                            ll[0], ll[1], whenText));
+        }
+    }
+
+    private void recordSimAlert(String was, String now) {
+        double[] ll = savedLatLng();
+        SharedPreferences.Editor e = prefs().edit()
+                .putLong("sim_alert_time", System.currentTimeMillis())
+                .putString("sim_alert_text", "Was: " + was + "\nNow: " + now)
+                .putBoolean("sim_alert_dismissed", false);
+        if (ll != null) {
+            e.putString("sim_alert_lat", String.valueOf(ll[0]))
+             .putString("sim_alert_lng", String.valueOf(ll[1]));
+        }
+        e.apply();
+    }
+
+    private void trackTab() {
+        LinearLayout intro = card();
+        intro.addView(text("Track phone", 20, WHITE, true));
+        intro.addView(text(backend.isCloudConfigured(this)
+                ? "Showing live position from the cloud."
+                : "This map shows THIS phone. Your paired phone's live position "
+                        + "will appear here after Firebase cloud setup — Zovara "
+                        + "never shows fake other-phone data.", 13, AMBER, false));
+
+        // Device card
+        LinearLayout device = card();
+        String model = (Build.MANUFACTURER + " " + Build.MODEL).trim();
+        device.addView(text(model, 19, WHITE, true));
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int level = battery == null ? -1 : battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery == null ? 100 : battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        int pct = (level >= 0 && scale > 0) ? Math.round(level * 100f / scale) : -1;
+        int plugged = battery == null ? 0 : battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        boolean liveOn = prefs().getBoolean("p2_live_tracking", false);
+        device.addView(text("Battery: " + (pct >= 0 ? pct + "%" : "unknown")
+                + (plugged != 0 ? " (charging)" : ""), 15, GREEN, true));
+        device.addView(text("Guard: " + (liveOn ? "Live tracking ON" : "Live tracking OFF")
+                + "  •  Protection score " + protectionScore() + "%"
+                + "  •  Device ID " + backend.thisDeviceId(this), 14, MUTED, false));
+        trackCoordsView = text("", 14, WHITE, false);
+        device.addView(trackCoordsView);
+
+        // SIM alert card (only after a real detected change, until dismissed)
+        long simAlertTime = prefs().getLong("sim_alert_time", 0);
+        if (simAlertTime > 0 && !prefs().getBoolean("sim_alert_dismissed", false)) {
+            LinearLayout alert = new LinearLayout(this);
+            alert.setOrientation(LinearLayout.VERTICAL);
+            alert.setBackground(rounded(0xFF7F1D1D, 18));
+            alert.setPadding(dp(16), dp(14), dp(16), dp(14));
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ap.setMargins(0, dp(6), 0, dp(6));
+            alert.setLayoutParams(ap);
+            content.addView(alert);
+            String when = new SimpleDateFormat("dd MMM, HH:mm:ss", Locale.ENGLISH)
+                    .format(new Date(simAlertTime));
+            alert.addView(text("New untrusted SIM detected!", 17, WHITE, true));
+            alert.addView(text(when + "\n" + prefs().getString("sim_alert_text", ""), 14, WHITE, false));
+            String ala = prefs().getString("sim_alert_lat", "");
+            String alo = prefs().getString("sim_alert_lng", "");
+            if (!ala.isEmpty() && !alo.isEmpty()) {
+                alert.addView(text("GPS at alert: " + ala + ", " + alo, 13, WHITE, false));
+                bigButton(alert, "Open alert location in Maps", CARD, v -> {
+                    Uri uri = Uri.parse("geo:" + ala + "," + alo + "?q=" + ala + "," + alo
+                            + "(SIM alert)");
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                });
+            }
+            bigButton(alert, "Dismiss alert", CARD, v -> {
+                prefs().edit().putBoolean("sim_alert_dismissed", true).apply();
+                buildShellRefresh();
+            });
+        }
+
+        // Map card
+        LinearLayout mapCard = card();
+        mapCard.addView(text("Map — this phone", 18, WHITE, true));
+        trackMap = new TileMapView(this);
+        trackMap.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340)));
+        mapCard.addView(trackMap);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        Button zoomIn = new Button(this);
+        zoomIn.setText("+");
+        zoomIn.setTextSize(20);
+        zoomIn.setTextColor(WHITE);
+        zoomIn.setBackground(rounded(CARD, 14));
+        zoomIn.setOnClickListener(v -> trackMap.zoomIn());
+        Button zoomOut = new Button(this);
+        zoomOut.setText("−");
+        zoomOut.setTextSize(20);
+        zoomOut.setTextColor(WHITE);
+        zoomOut.setBackground(rounded(CARD, 14));
+        zoomOut.setOnClickListener(v -> trackMap.zoomOut());
+        Button sat = new Button(this);
+        sat.setText("Satellite");
+        sat.setAllCaps(false);
+        sat.setTextSize(15);
+        sat.setTextColor(WHITE);
+        sat.setBackground(rounded(GREEN_DARK, 14));
+        sat.setOnClickListener(v -> {
+            boolean toSat = !trackMap.isSatellite();
+            trackMap.setSatellite(toSat);
+            sat.setText(toSat ? "Street" : "Satellite");
+        });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        cp.setMargins(dp(3), dp(8), dp(3), 0);
+        controls.addView(zoomOut, cp);
+        controls.addView(zoomIn, cp);
+        controls.addView(sat, new LinearLayout.LayoutParams(0, dp(52), 2f));
+        mapCard.addView(controls);
+        mapCard.addView(text("Map tiles load over the internet (OpenStreetMap / Esri). "
+                + "Tile servers see the approximate map area. See privacy policy.",
+                12, MUTED, false));
+
+        LinearLayout actions = card();
+        bigButton(actions, liveOn ? "Track Live: ON (tap to stop)" : "Track Live",
+                liveOn ? RED : GREEN_DARK, v -> {
+                    if (liveOn) {
+                        prefs().edit().putBoolean("p2_live_tracking", false).apply();
+                        LiveTrackingService.stop(this);
+                        Store.logEvent(this, "Live tracking turned OFF from Track tab");
+                        buildShellRefresh();
+                    } else {
+                        liveTrackingConsentDialog();
+                    }
+                });
+        bigButton(actions, "Refresh location", GREEN_DARK, v -> {
+            fetchLocation();
+            trackHandler.postDelayed(this::refreshTrackMapFromPrefs, 2500);
+        });
+        bigButton(actions, "Open Maps", CARD, v -> {
+            double[] ll = savedLatLng();
+            if (ll == null) {
+                toast("No location saved yet. Tap Refresh location first.");
+                return;
+            }
+            Uri uri = Uri.parse("geo:" + ll[0] + "," + ll[1] + "?q=" + ll[0] + "," + ll[1]
+                    + "(My phone)");
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        });
+
+        refreshTrackMapFromPrefs();
+        trackHandler.removeCallbacks(trackRefresh);
+        if (liveOn) trackHandler.postDelayed(trackRefresh, 5000);
+    }
 
     // ---------- Remote tab (Phase 2) ----------
 

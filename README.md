@@ -22,7 +22,7 @@ Z means **zero chance for thieves**.
 
 Zovara is an Android anti-theft app that helps you protect your phone **before** it is stolen and react fast **after** it is taken. It combines a loud alarm, motion and charger guards, wrong-PIN intruder selfies, SIM-change detection, location saving, Device Admin locking, a Lost Mode screen, and a Factory Reset Protection (FRP) checklist in one simple, large-button interface.
 
-> **Current status:** Phase 1 on-device protection is real and installable. **Phase 2 foundation is now in the app**: pairing (Device ID + pairing code), opt-in live tracking with a foreground service, and a remote-command panel (Locate / Alarm / Lock / Lost Mode) with command history. Cloud delivery needs Firebase setup (below) — until then the Remote tab honestly runs in **local test mode** and nothing is uploaded anywhere. Zovara does not pretend cloud sync works before it does.
+> **Current status:** Phase 1 on-device protection is real and installable. **Phase 2 foundation is now in the app**: pairing (Device ID + pairing code), opt-in live tracking with a foreground service, and a remote-command panel (Locate / Alarm / Lock / Lost Mode) with command history. Cloud delivery needs Firebase setup (below) — until then the Remote tab honestly runs in **local test mode**. **Phase 3 adds a Track tab** with a real map (OpenStreetMap street tiles / Esri satellite tiles), device + battery card, SIM-alert card, and Track Live / Refresh / Open Maps buttons. The map shows **this phone** until Firebase is set up; paired-phone live position appears after cloud go-live. Zovara does not pretend cloud sync works before it does.
 
 ## Features
 
@@ -54,6 +54,15 @@ Zovara is an Android anti-theft app that helps you protect your phone **before**
 | 📡 Live tracking (opt-in) | Foreground service shares location about every 30 seconds, with a permanent visible notification and clear consent dialog first. Restart after reboot if left ON. Uses extra battery. |
 | 🎛️ Remote commands | Locate / Alarm / Lock / Lost Mode panel for the paired phone, with queued-command history. Local test queue works today; cloud delivery via Firebase + FCM after setup. |
 | 🔌 USB Guard | Optional: when a USB cable/charger is connected, a full-screen Zovara PIN prompt appears; wrong PIN triggers alarm + intruder selfie and logs the event. **Limit:** a normal app cannot fully block MTP file transfer or USB debugging without Device Owner — USB Guard locks the screen, alarms, and logs. |
+
+### Phase 3 map (in this build, v1.2)
+
+| Feature | What it does |
+| --- | --- |
+| 🗺️ Track tab map | Native map view (no WebView, no remote code) showing this phone's current/last location with marker, zoom +/−, and Street/Satellite toggle. Street tiles © OpenStreetMap contributors; satellite tiles Esri, Maxar, Earthstar Geographics — attribution shown on the map. Map tiles load over the internet, so tile servers see the approximate map area (see privacy). |
+| 🔋 Device card | Phone model, battery % + charging state, guard status (live tracking on/off), protection score, Device ID, GPS coordinates and last update time. |
+| 📶 SIM alert card | After a real detected SIM change, a red dismissible card shows the alert time, old/new SIM, GPS at alert time, and an Open Maps link. |
+| ⚡ Track Live / Refresh / Open Maps | Start/stop the opt-in live-tracking service (same consent flow), refresh GPS, or open the saved position in your Maps app. While live tracking is ON, the map marker updates automatically. |
 
 ### Planned next
 
@@ -164,6 +173,8 @@ FRP checklist (Protection tab):
 
 **Remote commands:** Remote tab → *Locate / Alarm / Lock / Lost Mode on paired phone*. Today (local test mode) commands are queued and shown in **Command history**; use *Test: run queued commands on THIS phone* to see them execute. After Firebase setup, the same buttons deliver through the cloud by push notification — **never by SMS**.
 
+**Track tab (Phase 3):** open **Track** to see this phone on the map with battery, guard status, GPS and last update. Use **+ / −** to zoom and **Satellite/Street** to switch map type. **Track Live** starts/stops live tracking (consent first); **Refresh location** gets a fresh GPS fix; **Open Maps** opens the position in your Maps app. If a SIM change was detected, a red alert card appears with time, GPS and a Maps link — dismiss it after checking. Until Firebase setup, this map shows **this phone only**.
+
 **USB Guard:** Protection tab → turn on **USB Guard** (set your PIN first). When a USB cable/charger is connected, Zovara shows a full-screen PIN prompt; wrong PIN starts the loud alarm + intruder selfie and logs the event. Honest limit: without Device Owner mode Zovara cannot fully block MTP file transfer or USB debugging — it locks the screen, alarms, and logs.
 
 ### Firebase setup for Samiul (simple steps, needed for real cloud)
@@ -199,7 +210,7 @@ Phase 2 foundation has **no live cloud yet** (Firebase setup pending). Everythin
 | Remote command history | On-device today; Firestore after setup | See commands sent/received and their status |
 | Checklist/toggle choices | On-device | Remember your setup |
 
-Zovara does **not** upload your location, photos, contacts, or any personal data to a server until Firebase setup is complete **and** you turn live tracking ON with explicit consent. Live tracking always shows a visible notification and can be turned off any time. No ads or analytics trackers.
+One exception to "nothing leaves the phone": **map tiles**. When you open the Track tab, Zovara downloads map tile images from OpenStreetMap (street) or Esri (satellite) servers, which reveals the approximate map area being viewed (tile coordinates) to those servers — like any map app. No account, no tracking ID is sent. Zovara does **not** upload your location, photos, contacts, or any personal data to a Zovara/Firebase server until Firebase setup is complete **and** you turn live tracking ON with explicit consent. Live tracking always shows a visible notification and can be turned off any time. No ads or analytics trackers.
 
 ### Permissions and why each is needed
 
@@ -213,6 +224,7 @@ Zovara does **not** upload your location, photos, contacts, or any personal data
 | Background location (Phase 2, opt-in) | Only for live tracking you turn ON in the Remote tab, after the in-app disclosure. Choose "Allow all the time" so tracking survives reboot; otherwise tracking works while the app/service runs. |
 | Foreground service + notifications (Phase 2) | Keeps live tracking running with a permanent visible notification — tracking is never secret. |
 | Boot completed (Phase 2) | Restart live tracking after reboot only if you left it ON. |
+| Internet + network state (Phase 3) | Download OpenStreetMap / Esri map tile images for the Track tab only. No WebView and no remote code is loaded. |
 
 **No SMS or call-log permissions.** Google Play strictly restricts SMS/call-log access (mainly to default SMS/Phone apps), so the Play Store version of Zovara deliberately does **not** request them. Remote commands in Phase 2 will use push notifications instead of SMS.
 
@@ -278,6 +290,7 @@ After Phase 2 (backend/push), privacy policy, Data Safety form, signed AAB, Play
 - [x] **Phase 0 — Prototype:** interactive web prototype (features, FRP checklist, Play Store plan)
 - [x] **Phase 1 — Real Android MVP (this repo):** on-device protection features, debug APK
 - [x] **Phase 2 foundation:** pairing, opt-in live-tracking service, remote-command panel + history, USB Guard, Firebase-ready backend layer (local test mode)
+- [x] **Phase 3 map UI (v1.2):** Track tab with OSM/Esri map, device/battery card, SIM-alert card, Track Live / Refresh / Open Maps
 - [ ] **Phase 2 cloud go-live:** Samiul's Firebase project + google-services.json, Auth, Firestore sync, FCM push delivery, security rules, trusted-contact alerts, background guard service, app-lock enforcement
 - [ ] **Phase 3 — Play Store readiness:**
   - [ ] Privacy policy page (public URL)
@@ -310,7 +323,8 @@ Package name: `com.zovara.antitheft` · Min SDK 26 · Target SDK 36 · UI langua
 ```
 zovara-android/
 ├── app/src/main/java/com/zovara/antitheft/
-│   ├── MainActivity.java        # All screens: Home, Protection, Remote, Thief Test, Contacts, Play Store
+│   ├── MainActivity.java        # All screens: Home, Track, Protection, Remote, Thief Test, Contacts, Play Store
+│   ├── TileMapView.java         # Phase 3 native map (OSM/Esri tiles, marker, zoom, satellite)
 │   ├── ZovaraBackend.java       # Phase 2 backend contract (pairing, commands, location)
 │   ├── LocalBackend.java        # On-device pairing + command queue (test mode)
 │   ├── FirebaseBackend.java     # Firestore/FCM structure; live after Firebase setup

@@ -1,4 +1,4 @@
-# Data Safety Draft — Zovara Phase 2 foundation
+# Data Safety Draft — Zovara Phase 3 map UI
 
 > Update this again when Firebase cloud sync goes live, before Play submission.
 
@@ -7,7 +7,8 @@
 - **Personal info (trusted contact name/number, IMEI if entered):** stored on device only.
 - **Device/pairing IDs + remote command history:** on-device today; Firestore after Firebase setup, visible only to the signed-in owner (security rules).
 - **App activity (USB connection events, activity log):** on-device only.
-- **Data encrypted in transit:** N/A until cloud launch; Firebase traffic is TLS-encrypted when live.
+- **Map tiles (Phase 3):** opening the Track tab downloads tile images from OpenStreetMap/Esri over HTTPS; tile coordinates reveal the approximate map area to those servers. No identifiers sent. Declare location sharing accordingly if Play review requires it.
+- **Data encrypted in transit:** map tiles and (when live) Firebase traffic are TLS-encrypted.
 - **Data deletion:** uninstall / clear app data deletes on-device data; cloud account deletion flow to be added at cloud launch.
 - **No SMS/call-log permissions.** Remote commands via FCM push, not SMS. No ads. No data sold.
 - **Background location declaration:** core anti-theft live-tracking feature, prominent in-app disclosure + consent before the system prompt, demo video and reviewer account needed for Play review.

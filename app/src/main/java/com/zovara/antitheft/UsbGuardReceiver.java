@@ -35,14 +35,14 @@ public class UsbGuardReceiver extends BroadcastReceiver {
 
         if (!connected) {
             Store.prefs(context).edit().putBoolean("usb_guard_prompted", false).apply();
-            if (enabled) Store.logEvent(context, "USB/charger disconnected");
+            if (enabled) Store.logEvent(context, "USB", "USB/charger disconnected");
             return;
         }
         if (!enabled) return;
         // Prompt once per connection, not on every broadcast repeat.
         if (Store.prefs(context).getBoolean("usb_guard_prompted", false)) return;
         Store.prefs(context).edit().putBoolean("usb_guard_prompted", true).apply();
-        Store.logEvent(context, "USB/charger connected — USB Guard PIN prompt shown");
+        Store.logEvent(context, "USB", "USB/charger connected — USB Guard PIN prompt shown");
 
         Intent open = new Intent(context, MainActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);

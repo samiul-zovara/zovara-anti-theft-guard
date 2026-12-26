@@ -30,13 +30,18 @@ public final class Store {
         }
     }
 
+    /** Typed security event for the Phase 4 trigger history. */
+    public static void logEvent(Context ctx, String type, String message) {
+        logEvent(ctx, "[" + type + "] " + message);
+    }
+
     public static void logEvent(Context ctx, String message) {
         SharedPreferences p = prefs(ctx);
         String time = new SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH).format(new Date());
         String old = p.getString("events", "");
         String updated = time + " — " + message + (old.isEmpty() ? "" : "\n" + old);
         // Keep the log bounded.
-        if (updated.length() > 6000) updated = updated.substring(0, 6000);
+        if (updated.length() > 12000) updated = updated.substring(0, 12000);
         p.edit().putString("events", updated).apply();
     }
 }

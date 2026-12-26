@@ -10,6 +10,14 @@
     <!-- Phone state: SIM-change detection fingerprint (operator/country/state).
          NOTE: No SMS / call-log permissions in v1 (Google Play restricts them). -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Phase 2 live tracking (opt-in only, with in-app disclosure):
+         foreground service + notification so tracking is never secret,
+         background location only after the owner agrees in the Remote tab. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -31,6 +39,32 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".LiveTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- USB Guard: PIN prompt when a USB cable/charger is connected.
+             A normal app cannot block MTP/USB debugging without Device
+             Owner; Zovara locks the screen, alarms and logs instead. -->
+        <receiver
+            android:name=".UsbGuardReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_STATE" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".ZovaraAdminReceiver"

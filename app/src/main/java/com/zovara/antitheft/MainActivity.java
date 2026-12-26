@@ -58,9 +58,10 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Zovara: Anti-Theft Guard — Phase 1 real local MVP.
- * Everything here runs on the phone itself. Remote control from another
- * phone (backend + push) is Phase 2 and is labelled as such in the UI.
+ * Zovara: Anti-Theft Guard — Phase 1 local protection + Phase 2
+ * foundation (pairing, opt-in live tracking, remote command queue).
+ * Cloud sync goes live only after Firebase setup; until then the Remote
+ * tab honestly runs in local test mode. No SMS/call-log permissions.
  */
 public class MainActivity extends Activity {
 
@@ -84,6 +85,7 @@ public class MainActivity extends Activity {
     private BroadcastReceiver powerReceiver;
     private boolean chargerArmed = false;
     private int wrongPinCount = 0;
+    private final ZovaraBackend backend = new FirebaseBackend();
 
     private SharedPreferences prefs() { return Store.prefs(this); }
 
@@ -93,6 +95,18 @@ public class MainActivity extends Activity {
         buildShell();
         showTab("Home");
         checkSimOnStart();
+        if (getIntent() != null && getIntent().getBooleanExtra("usb_guard_prompt", false)) {
+            showUsbGuardScreen();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra("usb_guard_prompt", false)) {
+            showUsbGuardScreen();
+        }
     }
 
     @Override
@@ -135,7 +149,7 @@ public class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(dp(12), dp(6), dp(12), dp(6));
-        String[] names = {"Home", "Protection", "Thief Test", "Contacts", "Play Store"};
+        String[] names = {"Home", "Protection", "Remote", "Thief Test", "Contacts", "Play Store"};
         for (String name : names) {
             Button b = new Button(this);
             b.setText(name);
@@ -176,6 +190,7 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         switch (tab) {
             case "Protection": protectionTab(); break;
+            case "Remote": remoteTab(); break;
             case "Thief Test": thiefTestTab(); break;
             case "Contacts": contactsTab(); break;
             case "Play Store": playStoreTab(); break;
@@ -376,6 +391,12 @@ public class MainActivity extends Activity {
                 "Take a front-camera photo after wrong PIN entries in Zovara", "feat_selfie", true);
         switchRow(guards, "SIM change alert",
                 "Warn if the SIM fingerprint changes", "feat_sim", true);
+        switchRow(guards, "USB Guard",
+                "Ask for Zovara PIN when a USB cable/charger is connected. "
+                        + "Set your PIN first. Note: a normal app cannot fully block "
+                        + "file transfer (MTP) or USB debugging without Device Owner — "
+                        + "USB Guard locks the screen, alarms on wrong PIN, and logs.",
+                "feat_usb_guard", false);
         switchRow(guards, "Fake shutdown (Phase 2)",
                 "Needs advanced device-owner setup; saved as your preference", "feat_fake_shutdown", false);
 
@@ -936,6 +957,279 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             toast("Camera not available: " + e.getMessage());
         }
+    }
+
+
+    // ---------- Remote tab (Phase 2) ----------
+
+    private void remoteTab() {
+        LinearLayout status = card();
+        status.addView(text("Remote control & live tracking", 20, WHITE, true));
+        status.addView(text(backend.isCloudConfigured(this)
+                ? "Cloud is connected."
+                : "Cloud status: NOT live yet. " + backend.statusText(this), 14, AMBER, false));
+        status.addView(text("Pairing and the command queue below work on this phone now "
+                + "for testing. Commands to another phone need Firebase setup first "
+                + "(simple steps at the bottom of this tab and in the README). "
+                + "Zovara uses push/backend for remote commands — never SMS.", 13, MUTED, false));
+
+        LinearLayout mine = card();
+        mine.addView(text("This phone", 18, WHITE, true));
+        mine.addView(text("Device ID: " + backend.thisDeviceId(this), 17, GREEN, true));
+        String code = backend.currentPairingCode(this);
+        mine.addView(text(code.isEmpty()
+                ? "Generate a pairing code, then enter this Device ID + code on your other phone."
+                : "Pairing code: " + code + "  (valid 10 minutes)", 14, MUTED, false));
+        bigButton(mine, "Generate pairing code", GREEN_DARK, v -> {
+            backend.generatePairingCode(this);
+            buildShellRefresh();
+        });
+
+        LinearLayout pair = card();
+        pair.addView(text("Pair another phone", 18, WHITE, true));
+        pair.addView(text("On the other phone open Zovara → Remote tab, generate its "
+                + "pairing code, then enter its Device ID and code here.", 13, MUTED, false));
+        EditText otherId = input(pair, "Other phone Device ID (ZVR-XXXXXX)",
+                backend.pairedDeviceId(this), false);
+        EditText otherCode = input(pair, "Pairing code (6 digits)", "", true);
+        bigButton(pair, "Save paired phone", GREEN_DARK, v -> {
+            String id = otherId.getText().toString().trim();
+            String c = otherCode.getText().toString().trim();
+            if (id.isEmpty() || c.length() != 6) {
+                toast("Enter the other phone's Device ID and 6-digit pairing code");
+                return;
+            }
+            backend.savePairedDevice(this, id, c);
+            toast("Paired phone saved: " + id.toUpperCase(Locale.US));
+            buildShellRefresh();
+        });
+
+        LinearLayout live = card();
+        live.addView(text("Live tracking (this phone)", 18, WHITE, true));
+        boolean liveOn = prefs().getBoolean("p2_live_tracking", false);
+        live.addView(text(liveOn
+                ? "ON — a notification stays visible while tracking. Location updates "
+                        + "about every 30 seconds; this uses extra battery."
+                : "OFF. Turn on only if you agree to share this phone's live location "
+                        + "with your paired phone.", 14, MUTED, false));
+        String lastLive = backend.lastLiveLocationText(this);
+        if (!lastLive.isEmpty()) live.addView(text("Last live location: " + lastLive, 13, MUTED, false));
+        bigButton(live, liveOn ? "Turn OFF live tracking" : "Turn ON live tracking",
+                liveOn ? RED : GREEN_DARK, v -> {
+                    if (liveOn) {
+                        prefs().edit().putBoolean("p2_live_tracking", false).apply();
+                        LiveTrackingService.stop(this);
+                        Store.logEvent(this, "Live tracking turned OFF by owner");
+                        buildShellRefresh();
+                    } else {
+                        liveTrackingConsentDialog();
+                    }
+                });
+
+        LinearLayout remote = card();
+        remote.addView(text("Remote commands", 18, WHITE, true));
+        String paired = backend.pairedDeviceId(this);
+        remote.addView(text(paired.isEmpty()
+                ? "Pair another phone above first. You can also test commands on this phone."
+                : "Paired phone: " + paired
+                        + (backend.isCloudConfigured(this) ? ""
+                        : "\nLocal test mode: commands are queued here and run when tested "
+                        + "on the target phone. Cloud delivery needs Firebase setup."),
+                13, MUTED, false));
+        String target = paired.isEmpty() ? backend.thisDeviceId(this) : paired;
+        bigButton(remote, "Locate paired phone", GREEN_DARK,
+                v -> queueCommand(RemoteCommand.LOCATE, target));
+        bigButton(remote, "Alarm on paired phone", GREEN_DARK,
+                v -> queueCommand(RemoteCommand.ALARM, target));
+        bigButton(remote, "Lock paired phone", RED,
+                v -> queueCommand(RemoteCommand.LOCK, target));
+        bigButton(remote, "Lost Mode on paired phone", RED,
+                v -> queueCommand(RemoteCommand.LOST_MODE, target));
+        bigButton(remote, "Test: run queued commands on THIS phone", CARD,
+                v -> runPendingCommandsHere());
+
+        LinearLayout history = card();
+        history.addView(text("Command history", 18, WHITE, true));
+        java.util.List<RemoteCommand> cmds = backend.commandHistory(this);
+        if (cmds.isEmpty()) {
+            history.addView(text("No commands yet.", 13, MUTED, false));
+        } else {
+            StringBuilder sb = new StringBuilder();
+            SimpleDateFormat fmt = new SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH);
+            for (RemoteCommand c : cmds) {
+                sb.append(fmt.format(new Date(c.createdAt))).append(" — ")
+                        .append(c.label()).append(" -> ").append(c.targetDeviceId)
+                        .append(" [").append(c.status).append("]\n");
+            }
+            history.addView(text(sb.toString().trim(), 13, MUTED, false));
+        }
+
+        LinearLayout setup = card();
+        setup.addView(text("Firebase setup (needed for real cloud)", 18, WHITE, true));
+        setup.addView(text(
+                "1. Go to console.firebase.google.com and create a free project named Zovara.\n"
+                        + "2. Add an Android app with package name com.zovara.antitheft.\n"
+                        + "3. Download google-services.json and give it to Muse to add to the project.\n"
+                        + "4. In Firebase, turn on Authentication, Firestore Database, and Cloud Messaging.\n"
+                        + "5. Muse then wires cloud sync + push commands and rebuilds the app.\n"
+                        + "Until then, nothing is uploaded anywhere — local test mode only.",
+                14, WHITE, false));
+    }
+
+    private void queueCommand(String type, String target) {
+        RemoteCommand cmd = backend.sendCommand(this, type, target);
+        infoDialog("Command queued",
+                cmd.label() + " -> " + cmd.targetDeviceId + "\nStatus: " + cmd.status
+                        + (backend.isCloudConfigured(this)
+                        ? "\nSent through the cloud."
+                        : "\nLocal test mode: not sent to another phone yet. "
+                        + "Use \"Test: run queued commands on THIS phone\" after queueing "
+                        + "a command for this phone, or finish Firebase setup for real delivery."));
+        buildShellRefresh();
+    }
+
+    private void runPendingCommandsHere() {
+        java.util.List<RemoteCommand> pending = backend.pendingCommandsForThisDevice(this);
+        if (pending.isEmpty()) {
+            infoDialog("No queued commands",
+                    "No commands are waiting for this phone (" + backend.thisDeviceId(this) + "). "
+                            + "Queue a command for this Device ID first to test.");
+            return;
+        }
+        for (RemoteCommand c : pending) executeRemoteCommand(c);
+        buildShellRefresh();
+    }
+
+    /** Executes a remote command on this phone (local queue today, FCM later). */
+    private void executeRemoteCommand(RemoteCommand cmd) {
+        boolean ok = true;
+        switch (cmd.type) {
+            case RemoteCommand.LOCATE:
+                fetchLocation();
+                break;
+            case RemoteCommand.ALARM:
+                startAlarm("Remote alarm command");
+                break;
+            case RemoteCommand.LOCK:
+                if (isAdminActive()) lockNow(); else ok = false;
+                break;
+            case RemoteCommand.LOST_MODE:
+                showLostMode();
+                break;
+            default:
+                ok = false;
+        }
+        backend.markCommandDone(this, cmd.id, ok);
+        Store.logEvent(this, "Remote command " + cmd.label() + " "
+                + (ok ? "executed on this phone" : "FAILED (Device Admin needed?)"));
+    }
+
+    private void liveTrackingConsentDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Share live location?")
+                .setMessage("Zovara will collect this phone's location in the background "
+                        + "(about every 30 seconds) and share it with your paired phone"
+                        + (backend.isCloudConfigured(this)
+                        ? " through the cloud."
+                        : ". Cloud is not set up yet, so points stay on this phone for testing.")
+                        + "\n\nA notification will stay visible while tracking is on, "
+                        + "and battery use will increase. You can turn it off any time "
+                        + "in this tab. Only turn this on for your own phone.")
+                .setPositiveButton("I agree — turn on", (d, w) -> startLiveTracking())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void startLiveTracking() {
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, 201);
+            toast("Allow location permission, then turn on live tracking again.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 202);
+        }
+        // Background location: ask separately, after the disclosure above.
+        // The foreground service works with while-in-use permission too;
+        // "Allow all the time" keeps tracking after reboot/app close.
+        if (Build.VERSION.SDK_INT >= 29
+                && !hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 203);
+            toast("For tracking after reboot, choose \"Allow all the time\" if Android asks.");
+        }
+        prefs().edit().putBoolean("p2_live_tracking", true).apply();
+        LiveTrackingService.start(this);
+        Store.logEvent(this, "Live tracking turned ON by owner (consent given)");
+        buildShellRefresh();
+    }
+
+    // ---------- USB Guard ----------
+
+    private void showUsbGuardScreen() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(NAVY);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(dp(28), dp(28), dp(28), dp(28));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        root.addView(logo, new LinearLayout.LayoutParams(dp(100), dp(100)));
+        root.addView(text("USB Guard", 28, WHITE, true));
+        root.addView(text("A USB cable/charger was connected.\n"
+                + "Enter your Zovara PIN to continue.", 16, MUTED, false));
+        root.addView(text("Note: Zovara cannot fully block file transfer (MTP) or "
+                + "USB debugging without Device Owner. This screen locks access, "
+                + "alarms on wrong PIN, and the event is logged.", 12, MUTED, false));
+
+        if (!prefs().contains("pin_hash")) {
+            root.addView(text("No Zovara PIN is set yet. Set one in the Protection tab.",
+                    15, AMBER, true));
+            Button go = new Button(this);
+            go.setText("Set PIN now");
+            go.setAllCaps(false);
+            go.setTextColor(WHITE);
+            go.setBackground(rounded(GREEN_DARK, 16));
+            go.setOnClickListener(v -> { buildShell(); showTab("Protection"); });
+            root.addView(go);
+            setContentView(root);
+            return;
+        }
+
+        EditText pin = input(root, "Zovara PIN", "", true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setGravity(Gravity.CENTER);
+        Button unlock = new Button(this);
+        unlock.setText("Unlock");
+        unlock.setAllCaps(false);
+        unlock.setTextSize(18);
+        unlock.setTypeface(Typeface.DEFAULT_BOLD);
+        unlock.setTextColor(WHITE);
+        unlock.setBackground(rounded(GREEN_DARK, 16));
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+        up.setMargins(0, dp(14), 0, 0);
+        unlock.setLayoutParams(up);
+        unlock.setOnClickListener(v -> {
+            if (checkPin(pin.getText().toString().trim())) {
+                wrongPinCount = 0;
+                stopAlarm();
+                Store.logEvent(this, "USB Guard unlocked by owner PIN");
+                buildShell();
+                showTab("Home");
+            } else {
+                wrongPinCount++;
+                Store.logEvent(this, "Wrong PIN on USB Guard screen (#" + wrongPinCount + ")");
+                toast("Wrong PIN!");
+                startAlarm("Wrong PIN on USB Guard screen");
+                if (prefs().getBoolean("feat_selfie", true)) captureIntruderSelfie();
+            }
+        });
+        root.addView(unlock);
+        setContentView(root);
     }
 
     // ---------- Lost Mode ----------

@@ -1,31 +1,37 @@
 # Zovara: Anti-Theft Guard — Privacy Policy
 
-_Last updated: 26 December 2026_
+_Last updated: 26 December 2026 (Phase 2 foundation)_
 
 Zovara is an Android anti-theft app. This policy explains what data Zovara uses and why.
 
 ## Data Zovara uses
 
-- **Location** — to show your phone's current and last known location if it is lost or stolen. Location is stored on your device in Phase 1.
-- **Camera** — to take an intruder selfie after a wrong PIN entry inside Zovara. Photos are stored in the app's private storage on your device.
+- **Location** — to show your phone's current and last known location if it is lost or stolen. With **Live Tracking** (Phase 2, off by default), Zovara collects location in the background about every 30 seconds **only after you read the in-app disclosure and tap "I agree"**. A notification stays visible while live tracking is on, and you can turn it off any time in the Remote tab.
+- **Camera** — to take an intruder selfie after a wrong PIN entry inside Zovara (including the USB Guard and Lost Mode screens). Photos are stored in the app's private storage on your device.
 - **SIM information** — a SIM fingerprint (operator/country/network) to detect SIM changes.
 - **Trusted contact** — the name and number you enter, shown on the Lost Mode screen.
 - **IMEI** — only if you save it yourself, for police reporting and IMEI blocking.
 - **PIN** — stored only as a salted hash, never in plain text.
+- **Device ID, pairing code, paired phone, remote command history** (Phase 2) — to pair your phones and send Locate / Alarm / Lock / Lost Mode commands between them.
+- **USB/charger connection events** (USB Guard, optional) — logged on-device when a cable is connected while USB Guard is on.
+
+## Cloud storage (Phase 2)
+
+Cloud sync is **not live yet**. Until the Firebase project is configured, all data above stays on your device and nothing is uploaded. After Firebase setup and sign-in, live-tracking location points, device/pairing info, and command history will be stored in the owner's Firebase (Firestore) project so paired phones can sync, and remote commands will be delivered by push notification (FCM). This policy will be updated again before cloud sync is enabled for users. Intruder selfies and your PIN are never uploaded.
 
 ## What Zovara does not do
 
-- Zovara does not sell your data.
-- Phase 1 has no backend account and does not upload your location or photos to a server.
-- Zovara does not request SMS or call-log permissions.
+- Zovara does not sell your data and contains no ads or analytics trackers.
+- Zovara does not request SMS or call-log permissions. Remote commands use push/backend, never SMS.
+- Live tracking is never secret: it needs your explicit consent and always shows a notification.
 
 ## Permissions
 
-Location, camera, notifications, device admin, and motion sensors are used only for the anti-theft features described in the app, with your consent.
+Location (including background location only for opt-in live tracking), camera, notifications, foreground service, boot restart (only to resume live tracking you left on), device admin, and motion sensors are used only for the anti-theft features described in the app, with your consent.
 
 ## Your control
 
-You can remove permissions, clear app data, or uninstall Zovara at any time. Uninstalling deletes on-device Zovara data.
+Turn live tracking and USB Guard off any time in the app. You can remove permissions, clear app data, or uninstall Zovara at any time. Uninstalling deletes on-device Zovara data. After cloud launch, account/data deletion instructions will be added here.
 
 ## Contact
 

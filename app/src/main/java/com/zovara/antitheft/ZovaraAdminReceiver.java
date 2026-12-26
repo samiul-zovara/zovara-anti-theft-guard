@@ -16,6 +16,22 @@ public class ZovaraAdminReceiver extends DeviceAdminReceiver {
         Store.logEvent(context, "Device Admin protection turned ON");
     }
 
+    /**
+     * Android shows this warning when someone tries to deactivate
+     * Zovara Device Admin in Settings. The Accessibility Shield
+     * (Uninstall Guard) additionally PIN-gates that screen; Device
+     * Admin itself also blocks uninstall until it is deactivated.
+     */
+    @Override
+    public CharSequence onDisableRequested(Context context, Intent intent) {
+        Store.logEvent(context, "SHIELD",
+                "Device Admin deactivation requested in Settings");
+        return "Turning off Zovara Device Admin removes instant lock and "
+                + "uninstall protection. If you did not start this, tap "
+                + "Cancel — someone may be trying to remove Zovara. "
+                + "Owner: enter your Zovara PIN on the shield screen first.";
+    }
+
     @Override
     public void onDisabled(Context context, Intent intent) {
         Store.logEvent(context, "Device Admin protection turned OFF");

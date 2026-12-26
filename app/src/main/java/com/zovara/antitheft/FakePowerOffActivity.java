@@ -157,16 +157,7 @@ public class FakePowerOffActivity extends Activity {
                 if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
             }
             if (best != null) {
-                String when = new SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH)
-                        .format(new Date(best.getTime()));
-                String text = String.format(Locale.US, "%.6f, %.6f (%s)",
-                        best.getLatitude(), best.getLongitude(), when);
-                Store.prefs(this).edit()
-                        .putString("last_location", text)
-                        .putString("last_lat", String.valueOf(best.getLatitude()))
-                        .putString("last_lng", String.valueOf(best.getLongitude()))
-                        .putLong("last_loc_time", best.getTime())
-                        .apply();
+                String text = Store.saveLocation(this, best);
                 Store.logEvent(this, "FAKE POWER OFF",
                         "Location saved silently: " + text);
             }

@@ -133,17 +133,9 @@ public final class LocalBackend implements ZovaraBackend {
     }
 
     @Override public void publishLocation(Context ctx, Location location) {
-        String when = new SimpleDateFormat("dd MMM, HH:mm:ss", Locale.ENGLISH)
-                .format(new Date(location.getTime()));
-        String text = String.format(Locale.US, "%.6f, %.6f (%s)",
-                location.getLatitude(), location.getLongitude(), when);
-        Store.prefs(ctx).edit()
-                .putString("p2_live_location", text)
-                .putString("last_location", text)
-                .putString("last_lat", String.valueOf(location.getLatitude()))
-                .putString("last_lng", String.valueOf(location.getLongitude()))
-                .putLong("last_loc_time", location.getTime())
-                .apply();
+        // Central save: last fix + accuracy/speed/bearing + trail + geofence.
+        String text = Store.saveLocation(ctx, location);
+        Store.prefs(ctx).edit().putString("p2_live_location", text).apply();
     }
 
     @Override public String lastLiveLocationText(Context ctx) {

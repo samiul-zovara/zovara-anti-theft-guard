@@ -1,6 +1,6 @@
 # Zovara: Anti-Theft Guard — Privacy Policy
 
-_Last updated: 26 December 2026 (Phase 3 map UI)_
+_Last updated: 26 December 2026 (Phase 4 guards)_
 
 Zovara is an Android anti-theft app. This policy explains what data Zovara uses and why.
 
@@ -14,6 +14,10 @@ Zovara is an Android anti-theft app. This policy explains what data Zovara uses 
 - **PIN** — stored only as a salted hash, never in plain text.
 - **Device ID, pairing code, paired phone, remote command history** (Phase 2) — to pair your phones and send Locate / Alarm / Lock / Lost Mode commands between them.
 - **USB/charger connection events** (USB Guard, optional) — logged on-device when a cable is connected while USB Guard is on.
+- **Low battery events** (Low Battery Guard, optional, on by default) — at 10% battery Zovara saves the last known location on-device, logs the event, and posts a notification. Nothing is uploaded.
+- **Fake Power Off events** (optional) — when you trigger the decoy shutdown screen, Zovara silently saves the current location on-device and logs the event. Zovara does not use an Accessibility Service.
+- **GPS satellite information** — the satellite check reads satellite signal data on-device to display it to you; it is not stored or sent anywhere.
+- **Trigger history** — typed security events (USB, SIM, low battery, Fake Power Off, wrong PIN, settings changes) stored only on your device; clearing it requires your PIN.
 
 ## Map tiles (Phase 3)
 

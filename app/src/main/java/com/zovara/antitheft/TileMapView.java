@@ -35,6 +35,9 @@ import java.util.concurrent.Executors;
  * in v1.4). No WebView, no remote code: only map tile images are downloaded.
  *  - Street: OpenStreetMap tiles (© OpenStreetMap contributors, ODbL)
  *  - Satellite: Esri World Imagery tiles (Esri, Maxar, Earthstar Geographics)
+ *  - Dark: CARTO dark basemap (© OpenStreetMap contributors © CARTO)
+ * Also draws the location trail polyline, GPS accuracy circle, heading
+ * arrow, and home point + geofence radius when provided.
  *
  * Animation model: the camera is a fractional zoom + centre lat/lng, so
  * pinch/button zoom scales tiles continuously instead of jumping between
@@ -65,7 +68,20 @@ public class TileMapView extends View {
     private double displayLat = centerLat;
     private double displayLng = centerLng;
     private boolean hasFix = false;
-    private boolean satellite = false;
+    public static final int STYLE_STREET = 0;
+    public static final int STYLE_SATELLITE = 1;
+    public static final int STYLE_DARK = 2;
+    private int style = STYLE_STREET;
+
+    // Map overlays (set from MainActivity).
+    private java.util.List<double[]> trail = new java.util.ArrayList<>();
+    private boolean showTrail = true;
+    private float accuracyM = -1f;
+    private float headingDeg = -1f;
+    private double homeLat;
+    private double homeLng;
+    private int homeRadiusM = 0;
+    private boolean hasHome = false;
 
     private final float density;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -234,12 +250,48 @@ public class TileMapView extends View {
     }
 
     public boolean hasFix() { return hasFix; }
-    public boolean isSatellite() { return satellite; }
+    public boolean isSatellite() { return style == STYLE_SATELLITE; }
     public int zoom() { return (int) Math.round(zoom); }
+    public int getStyle() { return style; }
 
     public void setSatellite(boolean satellite) {
-        if (this.satellite == satellite) return;
-        this.satellite = satellite;
+        setStyle(satellite ? STYLE_SATELLITE : STYLE_STREET);
+    }
+
+    public void setStyle(int newStyle) {
+        if (style == newStyle) return;
+        style = newStyle;
+        invalidate();
+    }
+
+    /** Location trail points {lat, lng, timeMs}, oldest first. */
+    public void setTrail(java.util.List<double[]> points, boolean show) {
+        trail = points == null ? new java.util.ArrayList<>() : points;
+        showTrail = show;
+        invalidate();
+    }
+
+    public void setAccuracyMeters(float meters) {
+        accuracyM = meters;
+        invalidate();
+    }
+
+    /** Compass/GPS heading in degrees (0 = north), or -1 if unknown. */
+    public void setHeading(float degrees) {
+        headingDeg = degrees;
+        invalidate();
+    }
+
+    public void setHome(double lat, double lng, int radiusM) {
+        homeLat = lat;
+        homeLng = lng;
+        homeRadiusM = radiusM;
+        hasHome = true;
+        invalidate();
+    }
+
+    public void clearHome() {
+        hasHome = false;
         invalidate();
     }
 
@@ -438,13 +490,19 @@ public class TileMapView extends View {
     // ---------- Tiles ----------
 
     private String tileKey(int z, int x, int y) {
-        return (satellite ? "sat/" : "osm/") + z + "/" + x + "/" + y;
+        String prefix = style == STYLE_SATELLITE ? "sat/"
+                : style == STYLE_DARK ? "dark/" : "osm/";
+        return prefix + z + "/" + x + "/" + y;
     }
 
-    private String tileUrl(boolean sat, int z, int x, int y) {
-        if (sat) {
+    private String tileUrl(int tileStyle, int z, int x, int y) {
+        if (tileStyle == STYLE_SATELLITE) {
             return "https://server.arcgisonline.com/ArcGIS/rest/services/"
                     + "World_Imagery/MapServer/tile/" + z + "/" + y + "/" + x;
+        }
+        if (tileStyle == STYLE_DARK) {
+            return "https://basemaps.cartocdn.com/dark_all/"
+                    + z + "/" + x + "/" + y + ".png";
         }
         return "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png";
     }
@@ -460,16 +518,16 @@ public class TileMapView extends View {
             loading.add(key);
         }
         if (pool.isShutdown()) pool = Executors.newFixedThreadPool(4);
-        final boolean sat = satellite;
+        final int tileStyle = style;
         pool.execute(() -> {
             Bitmap bmp = null;
             HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(tileUrl(sat, z, x, y)).openConnection();
+                conn = (HttpURLConnection) new URL(tileUrl(tileStyle, z, x, y)).openConnection();
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
                 conn.setRequestProperty("User-Agent",
-                        "ZovaraAntiTheft/1.4 (Android; contact: github.com/samiul-zovara)");
+                        "ZovaraAntiTheft/1.5 (Android; contact: github.com/samiul-zovara)");
                 if (conn.getResponseCode() == 200) {
                     try (InputStream in = conn.getInputStream()) {
                         bmp = BitmapFactory.decodeStream(in);
@@ -597,8 +655,85 @@ public class TileMapView extends View {
         }
         tilePaint.setAlpha(255);
 
+        drawTrail(canvas, w, h);
+        drawHome(canvas, w, h);
         drawMarker(canvas, w, h, now);
         drawAttribution(canvas, w, h);
+    }
+
+    /** Project lat/lng to screen px, shortest way around the antimeridian. */
+    private float[] project(double lat, double lng, int w, int h) {
+        double mx = w / 2.0 + (worldX(lng, zoom) - worldX(centerLng, zoom));
+        double world = worldSize(zoom);
+        if (mx - w / 2.0 > world / 2) mx -= world;
+        if (mx - w / 2.0 < -world / 2) mx += world;
+        double my = h / 2.0 + (worldY(lat, zoom) - worldY(centerLat, zoom));
+        return new float[]{(float) mx, (float) my};
+    }
+
+    /** Screen pixels per metre at the given latitude/current zoom. */
+    private double pxPerMeter(double lat) {
+        double metersPerPixel = 156543.03392
+                * Math.cos(Math.toRadians(clampLat(lat))) / Math.pow(2, zoom);
+        return metersPerPixel > 0 ? 1.0 / metersPerPixel : 0;
+    }
+
+    private void drawTrail(Canvas canvas, int w, int h) {
+        if (!showTrail || trail == null || trail.size() < 2) return;
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(4f * density);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        paint.setColor(0xE622C55E);
+        android.graphics.Path path = new android.graphics.Path();
+        boolean started = false;
+        double prevLng = 0;
+        for (double[] pt : trail) {
+            float[] xy = project(pt[0], pt[1], w, h);
+            if (!started || Math.abs(pt[1] - prevLng) > 180) {
+                path.moveTo(xy[0], xy[1]);
+                started = true;
+            } else {
+                path.lineTo(xy[0], xy[1]);
+            }
+            prevLng = pt[1];
+        }
+        canvas.drawPath(path, paint);
+        paint.setStyle(Paint.Style.FILL);
+        // Start point dot.
+        float[] first = project(trail.get(0)[0], trail.get(0)[1], w, h);
+        paint.setColor(Color.WHITE);
+        canvas.drawCircle(first[0], first[1], 5f * density, paint);
+        paint.setColor(0xFF15803D);
+        canvas.drawCircle(first[0], first[1], 3.5f * density, paint);
+    }
+
+    private void drawHome(Canvas canvas, int w, int h) {
+        if (!hasHome) return;
+        float[] xy = project(homeLat, homeLng, w, h);
+        if (homeRadiusM > 0) {
+            float r = (float) (homeRadiusM * pxPerMeter(homeLat));
+            if (r > 4) {
+                paint.setColor(0x2238BDF8);
+                canvas.drawCircle(xy[0], xy[1], r, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2f * density);
+                paint.setColor(0xAA38BDF8);
+                canvas.drawCircle(xy[0], xy[1], r, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+        }
+        // Home marker: white ring + blue core + "H".
+        paint.setColor(Color.WHITE);
+        canvas.drawCircle(xy[0], xy[1], 11f * density, paint);
+        paint.setColor(0xFF0284C7);
+        canvas.drawCircle(xy[0], xy[1], 8.5f * density, paint);
+        float oldSize = textPaint.getTextSize();
+        textPaint.setTextSize(11f * density);
+        float tw = textPaint.measureText("H");
+        canvas.drawText("H", xy[0] - tw / 2,
+                xy[1] + 4f * density, textPaint);
+        textPaint.setTextSize(oldSize);
     }
 
     private void drawMarker(Canvas canvas, int w, int h, long now) {
@@ -612,6 +747,43 @@ public class TileMapView extends View {
         float fx = (float) mx;
         float fy = (float) my;
 
+        // GPS accuracy circle (true scale, capped so it stays readable).
+        if (hasFix && accuracyM > 0) {
+            float r = (float) Math.min(accuracyM * pxPerMeter(displayLat),
+                    Math.max(w, h) * 0.75);
+            if (r > 12f * density) {
+                paint.setColor(0x1F22C55E);
+                canvas.drawCircle(fx, fy, r, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.5f * density);
+                paint.setColor(0x8822C55E);
+                canvas.drawCircle(fx, fy, r, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+        }
+        // Heading arrow (compass or GPS bearing), 0 = north/up.
+        if (hasFix && headingDeg >= 0) {
+            double rad = Math.toRadians(headingDeg);
+            float len = 30f * density;
+            float tipX = fx + (float) (Math.sin(rad) * len);
+            float tipY = fy - (float) (Math.cos(rad) * len);
+            float leftX = fx + (float) (Math.sin(rad + 2.5) * 13f * density);
+            float leftY = fy - (float) (Math.cos(rad + 2.5) * 13f * density);
+            float rightX = fx + (float) (Math.sin(rad - 2.5) * 13f * density);
+            float rightY = fy - (float) (Math.cos(rad - 2.5) * 13f * density);
+            android.graphics.Path arrow = new android.graphics.Path();
+            arrow.moveTo(tipX, tipY);
+            arrow.lineTo(leftX, leftY);
+            arrow.lineTo(rightX, rightY);
+            arrow.close();
+            paint.setColor(0xFF16A34A);
+            canvas.drawPath(arrow, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.5f * density);
+            paint.setColor(Color.WHITE);
+            canvas.drawPath(arrow, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
         // Pulsing rings: two expanding halos, phase-offset.
         for (int i = 0; i < 2; i++) {
             float phase = ((now % 1800) / 1800f + i * 0.5f) % 1f;
@@ -643,8 +815,10 @@ public class TileMapView extends View {
     }
 
     private void drawAttribution(Canvas canvas, int w, int h) {
-        String attr = satellite
+        String attr = style == STYLE_SATELLITE
                 ? "Esri, Maxar, Earthstar Geographics"
+                : style == STYLE_DARK
+                ? "© OpenStreetMap contributors © CARTO"
                 : "© OpenStreetMap contributors";
         float aw = textPaint.measureText(attr);
         paint.setColor(0x990A1628);
